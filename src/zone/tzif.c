@@ -59,8 +59,8 @@
  * A cursor over the image.
  *
  * Every read goes through this, and every one of them checks. Reading a
- * binary format by casting a struct over the bytes is what section 8 of
- * CONVENTIONS.md forbids and what this exists instead of.
+ * binary format by casting a struct over the bytes is undefined behaviour
+ * waiting on an alignment or a byte order, and this exists instead of it.
  */
 typedef struct Reader {
   const uint8_t * data;

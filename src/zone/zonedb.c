@@ -26,8 +26,9 @@
  *
  * Zones are loaded on first use and cached, and the database is internally
  * synchronised, so that one of these serves a whole process. That is a
- * stronger promise than CONVENTIONS.md section 5's default, and it is made
- * because the alternative is every application inventing a lock around it.
+ * stronger promise than the rest of this library makes, where an object is the
+ * caller's to synchronise, and it is made because the alternative is every
+ * application inventing a lock around it.
  *
  * What is *not* here is a process-wide default database. design.md, mistake
  * M2: `tzset()` and a global `TZ` are the defect, and a library that shipped
@@ -601,7 +602,7 @@ GCHRON_Result gchron_zonedb_default(const GCHRON_Allocator * allocator,
      * not had its tzdata updated since this library was built.
      * gchron_zonedb_source() and gchron_zonedb_version() both say which was
      * chosen, and gchron_zonedb_dump() prints it: a fallback that cannot be
-     * seen is the defect CONVENTIONS.md section 1 names.
+     * seen hides which rules answered.
      */
     gchron_zonedb_destroy(system_db);
     *out = embedded_db;
@@ -1404,7 +1405,7 @@ void gchron_zonedb_dump(const GCHRON_ZoneDb * db, FILE * stream) {
   /*
    * The source and the version, both printed, because "which rules produced
    * this timestamp" is an audit question and a fallback that cannot be seen
-   * is the defect CONVENTIONS.md section 1 names (design.md section 6.6).
+   * hides the answer (design.md section 6.6).
    */
   fprintf(stream, "GCHRON_ZoneDb(source=%s version=%s)\n",
       source_string(db->source), db->version ? db->version : "<unknown>");

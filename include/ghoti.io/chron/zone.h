@@ -59,8 +59,9 @@ extern "C" {
  *
  * Created by the caller, destroyed by the caller, and **internally
  * synchronised** - one database serves a whole process. That is a stronger
- * promise than CONVENTIONS.md section 5's default, and it is made because the
- * alternative is every application inventing a lock around it.
+ * promise than the rest of this library makes, where an object is the caller's
+ * to synchronise, and it is made because the alternative is every application
+ * inventing a lock around it.
  */
 typedef struct GCHRON_ZoneDb GCHRON_ZoneDb;
 
