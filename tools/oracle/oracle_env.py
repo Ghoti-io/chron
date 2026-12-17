@@ -85,6 +85,10 @@ PROBE = {
         "console.log('Node ' + process.versions.node"
         " + ', V8 ' + process.versions.v8)",
     ], "Node "),
+    # The other two browser engines, for the ECMAScript date grammars. Each
+    # image carries an `engine-version` command.
+    "jsc": (["engine-version"], "JavaScriptCore "),
+    "spidermonkey": (["engine-version"], "SpiderMonkey "),
     # Compiled *into* the image, reporting U_ICU_VERSION from the headers the
     # driver will be compiled against - so the pin is checked against the same
     # tables that answer the questions. Parsing `icuinfo`'s XML would put a sed

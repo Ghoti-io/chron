@@ -1767,6 +1767,8 @@ ORACLE_ENV = LD_LIBRARY_PATH="$(TEST_LD_PATH)" \
 	GHOTI_CONTAINER_ENGINE="$(GHOTI_CONTAINER_ENGINE)" \
 	GHOTI_ORACLE_REQUIRED="$(if $(REQUIRE_ORACLES),1,0)"
 
+comma := ,
+
 define run-oracle
 	@$(ORACLE_ENV) python3 tools/oracle/oracle_run.py $(1) -- $(2)
 endef
@@ -1777,13 +1779,28 @@ oracle-images: ## Build the oracle images that are built here rather than pulled
 # the thing looked for cannot drift.
 oracle-images:
 	@printf "\n### Building the ICU oracle image ###\n"
-	@$(GHOTI_CONTAINER_ENGINE) build \
-		-t $$(awk -F'\t' '/^icu\t/ {print $$2}' tools/oracle/containers/IMAGES) \
-		tools/oracle/containers/icu
+	@for name in icu jsc spidermonkey; do \
+		$(GHOTI_CONTAINER_ENGINE) build \
+			-t $$(awk -F'\t' -v n="$$name" '$$1 == n {print $$2}' \
+				tools/oracle/containers/IMAGES) \
+			tools/oracle/containers/$$name || exit 1; \
+	done
 
 check-oracles: ## Run every differential against its outside oracle
 check-oracles: check-oracle-ldml check-oracle-ldml-parse check-oracle-temporal
 check-oracles: check-oracle-zoneinfo check-oracle-embedded
+check-oracles: check-oracle-ecmascript
+
+#
+# ECMAScript's Date strings against V8, JavaScriptCore and SpiderMonkey: every
+# string the legacy grammar accepts must give all three's time value, the Date
+# Time String Format must give V8's, and the writers must give theirs.
+#
+check-oracle-ecmascript: ## Check Date.parse's grammar and Date's writers against three engines
+check-oracle-ecmascript: $(APP_DIR)/tools/gchron_ecmascript$(EXE_EXTENSION)
+	$(call run-oracle,node$(comma)jsc$(comma)spidermonkey,python3 \
+		tools/oracle/ecmascript_diff.py \
+		--driver $(APP_DIR)/tools/gchron_ecmascript$(EXE_EXTENSION))
 
 check-oracle-zoneinfo: ## Check every zone the system database holds against Python's zoneinfo
 check-oracle-zoneinfo: $(APP_DIR)/tools/gchron_zone$(EXE_EXTENSION)
@@ -1817,7 +1834,10 @@ JSON_SCHEMA_SUITE := third_party/json-schema-test-suite/$(shell cat tools/corpus
 
 vectors: ## Regenerate every committed conformance vector file
 vectors: vectors-jsonschema vectors-zones vectors-calendar vectors-leap
-vectors: vectors-yaml vectors-calendars
+vectors: vectors-yaml vectors-calendars vectors-ecmascript
+
+vectors-ecmascript: ## Rebuild the Date.parse example vectors (needs the three engines)
+	python3 tools/oracle/ecmascript_vectors.py --out tests/data/vectors/parse
 
 vectors-yaml: ## Rebuild the YAML 1.1 timestamp vectors (needs PyYAML)
 	@if ! python3 -c 'import yaml' 2>/dev/null; then \
@@ -2272,11 +2292,12 @@ $(eval $(call fuzz-rule,fuzz_leap,leap))
 $(eval $(call fuzz-rule,fuzz_scan,scan))
 $(eval $(call fuzz-rule,fuzz_zonedir,zonedir))
 $(eval $(call fuzz-rule,fuzz_textfmt,textfmt))
+$(eval $(call fuzz-rule,fuzz_ecmascript,ecmascript))
 
 fuzz: ## Build and run every fuzzer for $(FUZZ_TIME) seconds each
 fuzz: fuzz-run-parse fuzz-run-arith fuzz-run-tzif fuzz-run-posix_tz \
 	fuzz-run-duration fuzz-run-format fuzz-run-leap fuzz-run-scan \
-	fuzz-run-zonedir fuzz-run-textfmt
+	fuzz-run-zonedir fuzz-run-textfmt fuzz-run-ecmascript
 
 fuzz-clean: ## Remove the fuzz build (keeps the corpus)
 	-@rm -rf $(FUZZ_DIR)

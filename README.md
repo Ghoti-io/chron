@@ -10,6 +10,7 @@ This is what the library implements.
 - Civil arithmetic, and the Gregorian, Julian, hybrid and tabular calendars.
 - Instants, offsets and durations.
 - RFC 3339, TOML, RFC 9557 and ISO 8601.
+- ECMAScript's `Date.parse` and `Date` strings.
 - Time zones from TZif and POSIX `TZ`.
 - Formatting through LDML patterns and `strftime`.
 
@@ -27,6 +28,7 @@ This is what the library implements.
 | RFC 3339 | Parsed and formatted in both directions. |
 | TOML | Local dates and times, through `gchron_parse_options_toml()`. |
 | RFC 9557 | The zoned form. Needs TZif files. |
+| ECMA-262 `Date` | The edition's date-time format, a fixed legacy grammar for `Date.parse`, and the `toString` family. |
 | ISO 8601 | The grammars in [documentation/text-formats.md](documentation/text-formats.md). |
 | LDML patterns, `strftime` | Month and day names, through `format.h`. |
 

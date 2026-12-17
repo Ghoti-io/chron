@@ -1,0 +1,2 @@
+#!/bin/sh
+exec dpkg-query -W -f='JavaScriptCore (WebKitGTK ${Version})\n' libjavascriptcoregtk-bin

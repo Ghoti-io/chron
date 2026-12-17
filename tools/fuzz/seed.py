@@ -421,6 +421,20 @@ def seed_textfmt():
     return out
 
 
+def seed_ecmascript():
+    """One options byte, then a Date.parse string: the example table."""
+    out = reset("ecmascript")
+    path = ROOT / "tests" / "data" / "vectors" / "parse"
+    with open(path / "ecmascript_date_parse.vec", encoding="utf-8") as handle:
+        for line in handle:
+            if line.startswith("#") or "\t" not in line:
+                continue
+            text = unescape(line.split("\t")[1])
+            for options in (0x00, 0x01, 0x03, 0x05):
+                write(out, bytes([options]) + text)
+    return out
+
+
 def seed_zonedir():
     """`tzdata.zi` link tables: one options byte, then the file.
 
@@ -483,9 +497,10 @@ def main():
     scan = seed_scan()
     textfmt = seed_textfmt()
     zonedir = seed_zonedir()
+    ecmascript = seed_ecmascript()
     total_kept = 0
     for path in (parse, arith, tzif, posix, duration, fmt, leap, scan,
-                 textfmt, zonedir):
+                 textfmt, zonedir, ecmascript):
         written, kept = sweep(path, prune)
         total_kept += kept
         note = ""

@@ -251,6 +251,13 @@ typedef struct GCHRON_ParseOptions {
    * default: a `format` check must reject `1985-04-12T23:20:50Ztail`.
    */
   bool allow_trailing;
+
+  /**
+   * Accept, in gchron_parse_ecmascript() (ecmascript.h), the legacy
+   * `Date.parse` grammar beside the edition's Date Time String Format. Off by
+   * default. No other parser reads it.
+   */
+  bool allow_date_parse_legacy;
 } GCHRON_ParseOptions;
 
 /**
@@ -291,6 +298,17 @@ GCHRON_API void gchron_parse_options_toml(GCHRON_ParseOptions * out);
  * @param out Structure to populate. NULL is ignored.
  */
 GCHRON_API void gchron_parse_options_json_schema(GCHRON_ParseOptions * out);
+
+/**
+ * @brief Fill in the options ECMAScript's `Date.parse` calls for.
+ *
+ * The named option set of the legacy grammar:
+ * GCHRON_ParseOptions::allow_date_parse_legacy, read by
+ * gchron_parse_ecmascript() in ecmascript.h.
+ *
+ * @param out Structure to populate. NULL is ignored.
+ */
+GCHRON_API void gchron_parse_options_date_parse(GCHRON_ParseOptions * out);
 
 /**
  * @brief What the text said that the value cannot hold.

@@ -28,7 +28,7 @@ without thinking. Each word is a mechanism:
 | Property | Mechanism |
 | --- | --- |
 | **Correct** | Absolute time and civil time are different types and the conversion between them is a function that can fail (§3). Every policy enum's zero value refuses rather than guesses (§3.7). The arithmetic is integer, checked, and returns a result code (§7). Every rule is checked against an outside reference - `zdump`, glibc's `tzset`, Python's `zoneinfo`, ICU, the published calendar tables - never against this library's own opinion (§12). |
-| **Cross-platform** | Civil time, instants and the named grammars touch no operating-system API and behave identically everywhere by construction. The two places that do touch the OS - the clock and the zone-file loader - are one file each, with a Windows branch marked per `CONVENTIONS.md` §11. |
+| **Cross-platform** | Civil time, instants and the named grammars touch no operating-system API and behave identically everywhere by construction. The two places that do touch the OS - the clock and the zone-file loader - are one file each, with its Windows branch marked in the source. |
 | **Dependency-free** | The only link dependency is `cutil`, for the allocator, checked size math, a mutex, path joining and whole-file reading. Time-zone data comes from the operating system's `zoneinfo` directory or from a table the build generates from the IANA source; ICU is used as an *oracle* in the tests and is never linked (§12). |
 | **Enterprise-ready** | No global state: no `TZ` read the caller did not ask for, no `tzset()`, no static return buffers, no hidden "system default zone" (§3.8). "Now" is injectable, so anything that depends on it is testable (§9). The data that answered a question - the tzdata version, the leap table's expiry - is queryable, because "which rules produced this timestamp" is an audit question (§6.6). |
 | **Useful** | The first consumers exist today and their exact needs are enumerated in §11. Named formats exist so that nobody types `YYYY` when they meant `yyyy` (§8.4). The encodings other systems use - `FILETIME`, NTP, Excel serials, DOS timestamps - are converted by name, each with its classic defect documented (§10). |
@@ -572,7 +572,7 @@ GCHRON_Result gchron_zonedb_list(const GCHRON_ZoneDb *, ...);
   source tree at build time, carrying the tzdata version string and the
   CLDR `windowsZones.xml` mapping (§6.5). The table is a generated source
   file, never edited, and the generator fails the build rather than write a
-  placeholder (`CONVENTIONS.md` §6).
+  placeholder.
 - `_default` is what an application that has no opinion calls, and it
   chooses between the two by **currency**: it reads the system database's
   version (`tzdata.zi`'s `# version` line, or the `+VERSION` file) and the
@@ -583,7 +583,7 @@ GCHRON_Result gchron_zonedb_list(const GCHRON_ZoneDb *, ...);
   system database at all - Windows - the embedded table is used. Whichever
   was chosen, `gchron_zonedb_source()` and `gchron_zonedb_version()` say
   so, and `gchron_zonedb_dump()` prints both: a fallback that cannot be
-  seen is the defect `CONVENTIONS.md` §1 names, and this one can be seen.
+  seen hides which rules answered, and this one can be seen.
   The choice is made once, for the whole database; zones are never mixed
   from two sources.
 - Fixed-offset zones and UTC are zones too, so every code path is one code
@@ -592,8 +592,8 @@ GCHRON_Result gchron_zonedb_list(const GCHRON_ZoneDb *, ...);
   synchronised** with a `GCU_Mutex`, so one database serves a whole process.
   A `GCHRON_Zone` once returned is immutable, borrowed from the database,
   and valid until the database is destroyed. This is the one thread-safety
-  rule in the library that is stronger than `CONVENTIONS.md` §5's default,
-  and the header says so.
+  rule in the library that is stronger than the usual one, that an object is
+  the caller's to synchronise, and the header says so.
 - Backward-compatibility links (`US/Eastern`, `Asia/Calcutta`) resolve, and
   `gchron_zone_canonical_id()` says what they resolved to - **including when
   the directory has no file for them**, which on a default Debian install is
@@ -638,7 +638,7 @@ GCHRON_Result gchron_zoned_from_civil(GCHRON_DateTime, const GCHRON_Zone *, GCHR
 ```
 
 On `GCHRON_ERR_GAP` and `GCHRON_ERR_AMBIGUOUS` the `out` parameter is not
-written, per `CONVENTIONS.md` §5, and `gchron_zone_offsets_for_civil` is how
+written, as on every failure, and `gchron_zone_offsets_for_civil` is how
 a caller who wants to ask the user gets the candidates.
 
 `gchron_zoned_start_of_day(zoned, out)` (M11) is the reason the policy is a
@@ -703,7 +703,7 @@ operations on random values (M24).
 
 ### 7.2 Result vocabulary
 
-The suite's nine codes (`CONVENTIONS.md` §5), plus four this domain needs.
+The suite's nine common codes, plus four this domain needs.
 Each addition is the same shape as `regex`'s `ERR_SYNTAX`: a failure the
 library exists to report, that folding into an existing code would make
 indistinguishable from something else.
@@ -756,6 +756,7 @@ browsers.
 | TOML | TOML 1.0.0 | the four civil/offset types, by which fields are present | space for `T`; millisecond precision required; extra digits per `GCHRON_Fraction` |
 | HTTP-date | RFC 9110 §5.6.7 | `OffsetDateTime` (always GMT) | IMF-fixdate is produced; RFC 850 and `asctime` forms are accepted, as the RFC requires. RFC 850's two-digit year uses the RFC's rule, which needs a clock (§9) |
 | RFC 5322 | RFC 5322 §3.3, with §4.3 obsolete forms | `OffsetDateTime` | email; obsolete zone names map per the RFC's table, and `-0000` sets `offset_unknown` |
+| ECMAScript Date strings | ECMA-262 17th edition §21.4.1.32 and §21.4.3.2, with a legacy grammar fixed here | `Instant` | the one grammar whose second half is not a published one: `Date.parse` leaves it to the implementation, so it is the part three browser engines agree on, listed in `documentation/text-formats.md`. Opt-in, through `gchron_parse_options_date_parse()` |
 | Unix seconds / milliseconds / nanoseconds | - | `Instant` | integer text; a sign; no fraction |
 
 Every parser takes the text and its length - nothing is NUL-terminated by
@@ -1162,7 +1163,7 @@ and the named grammars are a few thousand lines with no data and no OS calls, a 
 expose most of their surface anyway, and `text` already depends on `cutil`,
 so the DAG stays a DAG (`cutil → chron → text`). The parent `README.md`'s
 dependency graph gains the edge when the first `text` commit uses a
-`gchron_` symbol, per `CONVENTIONS.md` §1.
+`gchron_` symbol.
 
 ---
 
@@ -1188,6 +1189,7 @@ below is produced by software this library did not write.
 | ISO 8601 and RFC 9557 strings | **V8's Temporal**, which is what test262 exercises and whose string format *is* RFC 9557 - the `[America/New_York]` suffix was standardised for it - so asking V8 is the same authority without a corpus to fetch. `ZonedDateTime.from(s, {offset: "reject", disambiguation: "reject"})` against this library's strict defaults, over a lattice of civil times, fractions, offsets, zones and annotation forms | `tools/oracle/gchron_iso.c` + `temporal_diff.js`, `make check-oracle-temporal`. Two classes are **not compared because V8 is the one that is wrong** - it rejects the critical `!`, and rejects an unknown non-critical annotation that RFC 9557 §3.3 leaves it free to ignore - and the differ counts them so that a newer V8 dropping them to zero would be visible. Raising the pin from Node 22 to 24 did not: V8 13.6 rejects both exactly as 12.4 did. A third class is this library's own decision: §3.3 lets a reader with nothing to reconcile take the first of a duplicated key, which it does, while V8 rejects the string | node 24, Temporal behind `--harmony-temporal`; node 25 is unusable - V8 14.1 accepts the flag and leaves `Temporal` undefined |
 | LDML pattern semantics | **ICU** `icu::SimpleDateFormat` in the root locale, through a small C++ driver built only when `pkg-config icu-i18n` succeeds. ICU is the definition of what a pattern means and is never linked by the library | `tools/oracle/icu_format.cpp` + `gchron_format.c` + `ldml_diff.py`, `make check-oracle-ldml` | ICU 78.3 (CLDR 48), built from source in a pinned image. Zero divergences in the offset letters: CLDR 48 spells a zero offset `GMT+0`/`GMT+00:00` in the localized GMT format where 76.1 wrote CLDR's `gmtZeroFormat`, and **this library followed it** - the raise found the change and section 8.3's rule decided it. `z`, `zz` and `zzz` report 36 cases rather than 33 for the same reason, Europe/Dublin in winter now reaching a divergence it was agreeing with |
 | LDML patterns read backwards (§8.7) | **ICU** again, but as the *writer*: ICU formats an instant, then both sides are handed ICU's own bytes to read | `tools/oracle/ldml_parse_diff.py` + `gchron_scan.c` + `icu_format.cpp`, `make check-oracle-ldml-parse` | ICU 78.3, the same image. 684 of 684, up from 576: `O`, `OOOO` and `ZZZZ` were absent from its corpus while §8.7 refused to read them, and they now read - so ICU's own three shapes for the localized GMT format (`GMT-4`, `GMT+5:45`, `GMT+00:09:21`) are checked rather than excused |
+| ECMAScript Date strings, read and written | **V8, JavaScriptCore and SpiderMonkey**, each a separate date parser. The edition's format is compared with V8; every other string accepted must be read the same way by all three, except the exact writer forms the engines misread, which are scored against the fields they name | `tools/oracle/gchron_ecmascript.c` + `ecmascript_diff.py`, `make check-oracle-ecmascript`; the example table by `ecmascript_vectors.py` → `tests/data/vectors/parse/ecmascript_date_parse.vec`, read by `tests/unit/test_ecmascript.cpp` | Node 24, WebKitGTK 2.54.0 and SpiderMonkey 158.0.1, in pinned images |
 | `strftime` | the C library's own `strftime` in the C locale: every specifier at twelve chosen moments, then every day of eighty years - about 1.3 million comparisons. The one class they disagree on is asserted as a deviation rather than skipped (§8.8) | `tests/conformance/test_strftime.cpp` - in process, because the oracle is a libc function | yes, in `make test` |
 | YAML 1.1 `!!timestamp` | **PyYAML**, the reference implementation of the YAML version that has a timestamp type at all, and the parser most existing 1.1 documents were written against | `tools/oracle/yaml_timestamp.py` + `gchron_yaml.c` → `tests/data/vectors/parse/yaml_timestamp.vec`, read by `tests/conformance/test_yaml_timestamp.cpp` | yes |
 | HTTP-date, RFC 5322 | the RFCs' own examples | `tests/unit/test_httpdate.cpp`, which carries them inline; **no committed vectors and no outside driver**, so this row is weaker than every other one here | the examples, yes; an oracle, no |
@@ -1219,7 +1221,8 @@ property tests over random inputs:
 
 `tests/fuzz/fuzz_tzif.cpp` (the file reader), `fuzz_posix_tz.cpp` (the
 footer grammar), `fuzz_parse.cpp` (every text grammar, the first byte
-selecting which), `fuzz_format.cpp` (the pattern compiler and the formatter
+selecting which), `fuzz_ecmascript.cpp` (`Date.parse` over bytes and UTF-16,
+which must agree, and the written forms read back), `fuzz_format.cpp` (the pattern compiler and the formatter
 against it), `fuzz_duration.cpp`, and `fuzz_arith.cpp` (random operation
 sequences, for UBSan). Corpora are seeded from the vectors.
 
@@ -1240,7 +1243,7 @@ and each one here has been.
 
 ```
 include/ghoti.io/chron/
-  macros.h libver.h libver_gen.h namespace.h allocator.h    per CONVENTIONS.md §2
+  macros.h libver.h libver_gen.h namespace.h allocator.h    the common set
   core.h        GCHRON_Result (+4), GCHRON_Limits, GCHRON_Error, GCHRON_Diag, units
   civil.h       Date, Time, DateTime, YearMonth, MonthDay, epoch day, JDN, R.D.,
                 ISO week, ordinal, day-of-week, nth-weekday helpers
@@ -1253,6 +1256,7 @@ include/ghoti.io/chron/
   format.h      GCHRON_Format, the compiler, named formats, GCHRON_Names
   zone.h        GCHRON_ZoneDb, GCHRON_Zone, transitions, GCHRON_Resolve
   zoned.h       GCHRON_ZonedDateTime
+  ecmascript.h  Date.parse and the Date writers; over zone.h
   clock.h       GCHRON_Clock, GCHRON_Tick
   leap.h        the leap table, GCHRON_TaiInstant
   interop.h     §10
@@ -1268,6 +1272,7 @@ src/format/     compile.c emit.c scan.c named.c names_english.c httpdate.c
 src/zone/       tzif.c posixtz.c zonedb.c zone.c zoned.c local.c rfc9557.c
                 tzdata_embedded.c windows_zones.c  (the last two generated;
                 local.c carries the TODO(windows) branches)
+src/ecmascript/ parse.c write.c
 src/clock/      clock.c  (one #ifdef _WIN32 branch)
 src/leap/       leap.c tai.c leap_builtin.c (generated)
 src/interop/    interop.c
@@ -1282,6 +1287,8 @@ tools/oracle/   zdump.py zoneinfo_diff.py zoneinfo_ask.py
                 ldml_parse_diff.py gchron_scan.c
                 yaml_timestamp.py gchron_yaml.c
                 gchron_iso.c temporal_diff.js
+                gchron_ecmascript.c ecmascript_diff.py ecmascript_ask.js
+                ecmascript_vectors.py
                 jsonschema_format.py ordinal.py calendars.py leapseconds.py
 tools/corpus/   fetch.sh for JSON-Schema-Test-Suite; JSON_SCHEMA_COMMIT
 tools/fuzz/     seed.py

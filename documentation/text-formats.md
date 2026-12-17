@@ -5,9 +5,8 @@ timestamp added for `text`. The grammars `documentation/design.md` §8.1 lists
 but this page does not - the Unix integer forms - are absent rather than
 stubbed.
 
-`CONVENTIONS.md` §9 asks a library implementing an external standard to name
-the version it implements and its deviations. This page is that, one section
-per grammar.
+This page names, for each external standard the library implements, the
+version and the deviations, one section per grammar.
 
 Every parser here takes **the text and its length**. Nothing is NUL-terminated
 by assumption: these grammars are read out of documents, and a parser that
@@ -617,6 +616,132 @@ obsolete forms - two-digit years, folding whitespace, parenthesised comments
   because the military zones were so widely implemented backwards that the
   letter carries no information.
 - The two-digit year takes a clock, for the same reason HTTP-date's does.
+
+---
+
+## ECMAScript Date strings (ECMA-262, 17th edition)
+
+`ecmascript.h`: what a JavaScript engine's `Date` reads and writes. Every
+value is a **time value**, a count of milliseconds no further than 8.64e15
+from the epoch. Local time is the zone the caller passes, and NULL is UTC.
+Nothing reads the machine's zone, `TZ`, the locale or the clock.
+
+`gchron_parse_ecmascript()` reads bytes and
+`gchron_parse_ecmascript_utf16()` reads UTF-16 code units. With default
+options the grammar is the edition's own format and nothing else.
+`gchron_parse_options_date_parse()` adds what `Date.parse` leaves to the
+implementation: the two exact writer forms and the legacy grammar below,
+tried in that order. Each reads the whole string or none of it.
+
+The only options read are the limits and that switch. The default
+`max_parse_length` of 4096 applies.
+
+### The Date Time String Format (section 21.4.1.32)
+
+`YYYY`, `YYYY-MM` or `YYYY-MM-DD`, optionally followed by `THH:mm`,
+`THH:mm:ss` or `THH:mm:ss.sss`, and after a time optionally `Z` or `+HH:mm`
+or `-HH:mm`. A year outside 0000 to 9999 is a sign and six digits, and
+`-000000` is not a year. `24:00` is the midnight that ends the day.
+
+- **A date alone is UTC; a date and time with no offset is local.**
+- The day is 01 to 31 in every month, and a day past the month's end is the
+  next month's: `2025-02-30` is 2 March, as in V8 and SpiderMonkey.
+- A local time which the zone repeats is its earlier instant, and one it skips
+  is read with the offset in force before (section 21.4.1.26).
+- A time value outside the range is refused and no other grammar is tried.
+
+With the legacy switch there are two extensions, both read alike by all three
+engines named below: a fraction of one or two digits, on a day the month has;
+and a space for the `T`, with no zone after it, a year from 0100 to 9999 and a
+day the month has.
+
+### The exact writer forms
+
+`Tue Jun 03 2025 10:20:30 GMT+0000`, with an optional space and parenthesized
+comment, and `Tue, 03 Jun 2025 10:20:30 GMT`. These are case-sensitive, the
+date must exist, and the year is literal: `0099` is year 99 and `-0001` is
+year -1. Section 21.4.3.2 requires `Date.parse` to read back what `toString`
+and `toUTCString` write. No engine measured does so for every year, so here
+the edition is followed and not the engines.
+
+A zone's offset can have seconds (local mean time), and the writer cuts it to
+minutes. When the written offset is the cut form of an offset the given zone
+has at that local time, the zone's offset is used, so that the string reads
+back as the value it came from.
+
+### The legacy grammar
+
+Words are ASCII and case-insensitive. White space is space, tab, line feed,
+vertical tab, form feed and carriage return, and no other.
+
+```
+string   = *WSP [weekday] date [time-part] [zone-part] [comment] *WSP
+weekday  = Monday..Sunday, or the first three letters
+date     = month 1*WSP day year-sep year
+         / day 1*WSP month sep year
+         / M "/" D "/" Y
+         / YYYY "/" M "/" D
+month    = January..December, or the first three letters
+sep      = "," *WSP / 1*WSP
+year-sep = *WSP "," *WSP / 1*WSP
+time-part = sep H[H] ":" MM [":" SS] [1*WSP ("AM" / "PM")]
+zone     = ("GMT" / "UTC") [offset] / "UT"
+         / "EST" / "EDT" / "CST" / "CDT" / "MST" / "MDT" / "PST" / "PDT"
+offset   = ("+" / "-") (HHMM / HH:MM)
+comment  = "(" ... ")", parentheses balancing
+```
+
+- **Weekday.** Only spaces may stand before it. A space or a comma follows it;
+  a month name after it needs white space in front, a digit does not. The day
+  named is not checked against the date.
+- **Date.** `day` is one or two digits, 1 to 31, and one past the month's end
+  rolls into the next month. `M` and `D` are one or two digits, `Y` one to
+  six. A year after a month name is two to six digits. In the year-first form
+  the year is four to six digits **and at least 32**, since a smaller first
+  number is read as a month.
+- **Two-digit years go by value, not width:** under 50 is 20xx, 50 to 99 is
+  19xx, so `0099` is 1999. This applies to every form of the legacy grammar.
+- **Time.** Hours to 23, or to 12 with `AM` or `PM`.
+- **Zone.** After a time: white space and a name, or an offset, which may
+  touch the time only when it ends in seconds or `AM`/`PM`. With no time: a
+  `sep` and a name. An offset is never alone. Hours are to 23 and minutes to
+  59, and an offset between 00:00 and 01:00 is refused.
+- **Comment.** After white space, or touching a zone name.
+- With no zone, the result is local time, date-only forms included.
+
+Anything else is `GCHRON_ERR_FORMAT`. The grammar is the part of what browsers
+accept on which V8, JavaScriptCore and SpiderMonkey give the same time value;
+a string they read differently is refused, so `Date.parse` answers NaN for it.
+Refused for that reason: `Z` in the legacy forms, a fraction or hour 24
+outside the dashed forms, `PM` touching the time, a name touching the time,
+and four or more fraction digits. Some strings that all three accept are also
+refused, among them other punctuation between the parts and most abbreviated
+forms; adding one is a change to the grammar.
+
+The examples are in `tests/data/vectors/parse/ecmascript_date_parse.vec`.
+
+### The writers (sections 21.4.4.35 to 21.4.4.43)
+
+| Function | `Date.prototype` | Example |
+| --- | --- | --- |
+| `gchron_write_ecmascript_iso()` | `toISOString` | `2025-06-03T10:20:30.000Z` |
+| `gchron_write_ecmascript_string()` | `toString` | `Tue Jun 03 2025 06:20:30 GMT-0400 (EDT)` |
+| `gchron_write_ecmascript_date_string()` | `toDateString` | `Tue Jun 03 2025` |
+| `gchron_write_ecmascript_time_string()` | `toTimeString` | `06:20:30 GMT-0400 (EDT)` |
+| `gchron_write_ecmascript_utc_string()` | `toUTCString` | `Tue, 03 Jun 2025 10:20:30 GMT` |
+
+The parenthesized zone name is the implementation's choice. The default is the
+zone's abbreviation (`UTC` with no zone), which depends only on the database
+release; a caller with other names passes one, and `""` leaves the parentheses
+out. `Invalid Date`, and the `toLocale` family, belong to the engine.
+
+### Checking it
+
+`make check-oracle-ecmascript` generates strings and compares: the format
+against V8, every other string the library accepts against V8,
+JavaScriptCore and SpiderMonkey, the writers against all three, and each
+writer form read back. It runs in UTC and in America/New_York, in pinned
+containers.
 
 ---
 

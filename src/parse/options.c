@@ -55,6 +55,14 @@ void gchron_parse_options_default(GCHRON_ParseOptions * out) {
   memset(out, 0, sizeof(*out));
 }
 
+void gchron_parse_options_date_parse(GCHRON_ParseOptions * out) {
+  if (out == NULL) {
+    return;
+  }
+  gchron_parse_options_default(out);
+  out->allow_date_parse_legacy = true;
+}
+
 void gchron_parse_options_toml(GCHRON_ParseOptions * out) {
   if (out == NULL) {
     return;

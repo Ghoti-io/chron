@@ -29,8 +29,6 @@
  * declares the typedef.
  *
  * `make check-symbols` fails if an exported symbol is missing from this list.
- *
- * See CONVENTIONS.md section 4.
  */
 
 #ifndef GHOTI_IO_GCHRON_NAMESPACE_H
@@ -268,10 +266,13 @@
 #define gchron_offset_time_is_valid GHOTIIO_CHRON(gchron_offset_time_is_valid)
 #define gchron_offset_to_instant GHOTIIO_CHRON(gchron_offset_to_instant)
 #define gchron_offset_with_offset GHOTIIO_CHRON(gchron_offset_with_offset)
+#define gchron_parse_ecmascript GHOTIIO_CHRON(gchron_parse_ecmascript)
+#define gchron_parse_ecmascript_utf16 GHOTIIO_CHRON(gchron_parse_ecmascript_utf16)
 #define gchron_parse_http_date GHOTIIO_CHRON(gchron_parse_http_date)
 #define gchron_parse_info_clear GHOTIIO_CHRON(gchron_parse_info_clear)
 #define gchron_parse_iso8601_duration GHOTIIO_CHRON(gchron_parse_iso8601_duration)
 #define gchron_parse_iso8601_interval GHOTIIO_CHRON(gchron_parse_iso8601_interval)
+#define gchron_parse_options_date_parse GHOTIIO_CHRON(gchron_parse_options_date_parse)
 #define gchron_parse_options_default GHOTIIO_CHRON(gchron_parse_options_default)
 #define gchron_parse_options_json_schema GHOTIIO_CHRON(gchron_parse_options_json_schema)
 #define gchron_parse_options_toml GHOTIIO_CHRON(gchron_parse_options_toml)
@@ -307,6 +308,11 @@
 #define gchron_version_minor GHOTIIO_CHRON(gchron_version_minor)
 #define gchron_version_patch GHOTIIO_CHRON(gchron_version_patch)
 #define gchron_version_string GHOTIIO_CHRON(gchron_version_string)
+#define gchron_write_ecmascript_date_string GHOTIIO_CHRON(gchron_write_ecmascript_date_string)
+#define gchron_write_ecmascript_iso GHOTIIO_CHRON(gchron_write_ecmascript_iso)
+#define gchron_write_ecmascript_string GHOTIIO_CHRON(gchron_write_ecmascript_string)
+#define gchron_write_ecmascript_time_string GHOTIIO_CHRON(gchron_write_ecmascript_time_string)
+#define gchron_write_ecmascript_utc_string GHOTIIO_CHRON(gchron_write_ecmascript_utc_string)
 #define gchron_write_http_date GHOTIIO_CHRON(gchron_write_http_date)
 #define gchron_write_iso8601_duration GHOTIIO_CHRON(gchron_write_iso8601_duration)
 #define gchron_write_options_default GHOTIIO_CHRON(gchron_write_options_default)

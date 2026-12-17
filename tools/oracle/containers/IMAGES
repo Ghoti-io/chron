@@ -101,3 +101,9 @@ node	docker.io/library/node:24-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea4195
 # Dockerfile has the same base digest and the same source tarball and the
 # engine reuses its layers: the tag is this repository's, the compile was not.
 icu	localhost/ghoti-chron-oracle-icu:78.3	ICU 78.3	LDML pattern formatting and parsing in the root locale
+
+# The other two browser engines, beside node's V8, for ECMAScript's Date
+# strings. The legacy `Date.parse` grammar is what the three agree on, so all
+# three are asked. Built here; the Dockerfiles say what each holds fixed.
+jsc	localhost/ghoti-chron-oracle-jsc:2.54.0	WebKitGTK 2.54.0	Date.parse and the Date writers in JavaScriptCore
+spidermonkey	localhost/ghoti-chron-oracle-spidermonkey:158.0.1	JavaScript-C158.0.1	Date.parse and the Date writers in SpiderMonkey
