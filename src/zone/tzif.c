@@ -498,6 +498,7 @@ void gchron_zone_free(GCHRON_Zone * zone) {
   gcu_allocator_free(alloc, zone->transition_type);
   gcu_allocator_free(alloc, zone->types);
   gcu_allocator_free(alloc, zone->id);
+  gcu_allocator_free(alloc, zone->restore_id);
   if (zone->canonical_id != zone->id) {
     gcu_allocator_free(alloc, zone->canonical_id);
   }

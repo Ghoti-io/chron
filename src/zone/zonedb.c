@@ -616,7 +616,9 @@ GCHRON_Result gchron_zonedb_memory(const void * blob, size_t len,
   GCHRON_Zone * zone;
   GCHRON_Result result;
 
-  if (blob == NULL || out == NULL) {
+  /* A zone filed under a name gchron_zonedb_zone() refuses is a zone nothing
+   * can ask for. */
+  if (blob == NULL || out == NULL || !gchron_zone_id_is_safe(id)) {
     return GCHRON_ERR_INVALID;
   }
   result = db_create(allocator, limits, GCHRON_ZONE_SOURCE_MEMORY, NULL, &db);
@@ -628,16 +630,14 @@ GCHRON_Result gchron_zonedb_memory(const void * blob, size_t len,
     gchron_zonedb_destroy(db);
     return result;
   }
-  if (id != NULL) {
-    zone->id = dup_string(db->allocator, id);
-    if (zone->id == NULL) {
-      gchron_zone_free(zone);
-      gchron_zonedb_destroy(db);
-      return GCHRON_ERR_OOM;
-    }
-    zone->canonical_id = zone->id;
+  zone->id = dup_string(db->allocator, id);
+  if (zone->id == NULL) {
+    gchron_zone_free(zone);
+    gchron_zonedb_destroy(db);
+    return GCHRON_ERR_OOM;
   }
-  result = cache_add(db, id != NULL ? id : "", zone);
+  zone->canonical_id = zone->id;
+  result = cache_add(db, id, zone);
   if (result != GCHRON_OK) {
     gchron_zone_free(zone);
     gchron_zonedb_destroy(db);
@@ -998,6 +998,87 @@ GCHRON_Result gchron_zonedb_zone(GCHRON_ZoneDb * db, const char * id,
   return GCHRON_OK;
 }
 
+/** Room for `+HH:MM:SS` and its NUL. */
+#define OFFSET_ID_SIZE 10
+
+/**
+ * The restore identifier of a fixed offset, seconds written only when there
+ * are some. @p offset_sec is inside a day, which the caller has checked.
+ */
+static void format_offset_id(int32_t offset_sec, char out[OFFSET_ID_SIZE]) {
+  unsigned magnitude = (unsigned)(offset_sec < 0 ? -offset_sec : offset_sec);
+  unsigned hours = magnitude / 3600u % 24u;
+  unsigned minutes = magnitude / 60u % 60u;
+  unsigned seconds = magnitude % 60u;
+  char sign = offset_sec < 0 ? '-' : '+';
+
+  if (seconds != 0) {
+    snprintf(out, OFFSET_ID_SIZE, "%c%02u:%02u:%02u", sign, hours, minutes,
+        seconds);
+  }
+  else {
+    snprintf(out, OFFSET_ID_SIZE, "%c%02u:%02u", sign, hours, minutes);
+  }
+}
+
+/**
+ * Whether @p text is exactly what format_offset_id() writes, and for what.
+ * One spelling per offset: `-00:00` and a `:00` of seconds are not it.
+ */
+static bool parse_offset_id(const char * text, int32_t * out_offset) {
+  char canonical[OFFSET_ID_SIZE];
+  size_t length = strlen(text);
+  size_t i;
+  int32_t fields[3] = { 0, 0, 0 };
+  int32_t offset;
+
+  if ((length != 6 && length != 9) || (text[0] != '+' && text[0] != '-')) {
+    return false;
+  }
+  for (i = 1; i < length; ++i) {
+    if (i % 3 == 0) {
+      if (text[i] != ':') {
+        return false;
+      }
+    }
+    else if (text[i] < '0' || text[i] > '9') {
+      return false;
+    }
+    else {
+      fields[(i - 1) / 3] = fields[(i - 1) / 3] * 10 + (text[i] - '0');
+    }
+  }
+  if (fields[0] > 23 || fields[1] > 59 || fields[2] > 59) {
+    return false;
+  }
+  offset = fields[0] * 3600 + fields[1] * 60 + fields[2];
+  if (text[0] == '-') {
+    offset = -offset;
+  }
+  format_offset_id(offset, canonical);
+  if (strcmp(canonical, text) != 0) {
+    return false;
+  }
+  *out_offset = offset;
+  return true;
+}
+
+GCHRON_Result gchron_zonedb_restore(GCHRON_ZoneDb * db,
+    const char * restore_id, const GCHRON_Zone ** out) {
+  int32_t offset_sec = 0;
+
+  if (db == NULL || restore_id == NULL || out == NULL) {
+    return GCHRON_ERR_INVALID;
+  }
+  if (strncmp(restore_id, "TZ=", 3) == 0) {
+    return gchron_zonedb_posix(db, restore_id + 3, out);
+  }
+  if (parse_offset_id(restore_id, &offset_sec)) {
+    return gchron_zonedb_fixed(db, offset_sec, out);
+  }
+  return gchron_zonedb_zone(db, restore_id, out);
+}
+
 GCHRON_Result gchron_zonedb_fixed(GCHRON_ZoneDb * db, int32_t offset_sec,
     const GCHRON_Zone ** out) {
   char key[32];
@@ -1021,6 +1102,16 @@ GCHRON_Result gchron_zonedb_fixed(GCHRON_ZoneDb * db, int32_t offset_sec,
   if (result != GCHRON_OK) {
     db_unlock(db);
     return result;
+  }
+  {
+    char text[OFFSET_ID_SIZE];
+    format_offset_id(offset_sec, text);
+    zone->restore_id = dup_string(db->allocator, text);
+    if (zone->restore_id == NULL) {
+      gchron_zone_free(zone);
+      db_unlock(db);
+      return GCHRON_ERR_OOM;
+    }
   }
   result = cache_add(db, key, zone);
   if (result != GCHRON_OK) {
@@ -1074,6 +1165,20 @@ GCHRON_Result gchron_zonedb_posix(GCHRON_ZoneDb * db, const char * rule,
   db_unlock(db);
 
   result = gchron_zone_build_posix(rule, length, NULL, db->allocator, &zone);
+  if (result == GCHRON_OK) {
+    size_t size = 0;
+    if (gcu_safe_add_size(length, sizeof("TZ="), &size)) {
+      zone->restore_id = (char *)gcu_allocator_malloc(db->allocator, size);
+    }
+    if (zone->restore_id == NULL) {
+      gchron_zone_free(zone);
+      result = GCHRON_ERR_OOM;
+    }
+    else {
+      memcpy(zone->restore_id, "TZ=", 3);
+      memcpy(zone->restore_id + 3, rule, length + 1);
+    }
+  }
   if (result == GCHRON_OK) {
     db_lock(db);
     result = cache_add(db, key, zone);

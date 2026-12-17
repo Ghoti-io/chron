@@ -273,20 +273,21 @@ GCHRON_API GCHRON_Result gchron_zonedb_embedded(
     GCHRON_ZoneDb ** out);
 
 /**
- * @brief Open a single TZif image held in memory, as one anonymous zone.
+ * @brief Open a single TZif image held in memory, as a database of one zone.
  *
  * What a fuzz harness hands the reader, and what a caller with a zone file in
  * a resource bundle uses.
  *
  * @param blob The TZif bytes. Copied; the caller may free them.
  * @param len Bytes at @p blob.
- * @param id An identifier to give the zone, or NULL for an anonymous one.
- *   Copied.
+ * @param id The identifier gchron_zonedb_zone() is to find the zone by, and
+ *   one it accepts: there is no other way to reach the zone. Copied.
  * @param allocator Allocator. NULL means the default.
  * @param limits Caps. NULL means the default.
  * @param out Receives the database on success; untouched on failure.
  * @return GCHRON_OK; GCHRON_ERR_CORRUPT when the bytes are not TZif;
- *   GCHRON_ERR_LIMIT; GCHRON_ERR_INVALID; GCHRON_ERR_OOM.
+ *   GCHRON_ERR_INVALID for a NULL argument or an @p id that is not an
+ *   identifier; GCHRON_ERR_LIMIT; GCHRON_ERR_OOM.
  */
 GCHRON_API GCHRON_Result gchron_zonedb_memory(const void * blob, size_t len,
     const char * id, const GCHRON_Allocator * allocator,
@@ -418,6 +419,15 @@ GCHRON_API GCHRON_ZoneSource gchron_zonedb_source(const GCHRON_ZoneDb * db);
 /**
  * @brief The tzdata release this database holds, e.g. `"2026c"`.
  *
+ * Read when the database is opened. A newer release is taken by opening
+ * another database - on a directory that holds it, with
+ * gchron_zonedb_directory(), or on the system's copy once it has been updated -
+ * and needs no rebuild of the program. A database over a directory reads a
+ * zone's file the first time the zone is asked for, so a release installed
+ * over the old one shows through for zones not yet loaded while this still
+ * answers with the version read at the open. A caller that needs the two to
+ * agree installs each release in a directory of its own.
+ *
  * When a timestamp in a log is disputed, the first question is which rules
  * produced it, and a library that cannot answer has made the dispute
  * unresolvable (design.md section 6.6).
@@ -542,6 +552,58 @@ GCHRON_API GCHRON_Result gchron_zone_prev_transition(const GCHRON_Zone * zone,
 GCHRON_API GCHRON_Result gchron_zone_offsets_for_civil(
     const GCHRON_Zone * zone, GCHRON_DateTime civil,
     GCHRON_CivilOffsets * out);
+
+/**
+ * @brief The text a zone can be restored from, for a caller that saves it.
+ *
+ * gchron_zonedb_restore() turns it back into a zone, in the same database or
+ * in another one holding a newer release, so that what is saved is which zone
+ * was meant and never its rules. It is one of:
+ *
+ * - an IANA identifier, such as `"Europe/Paris"`: the zone was looked up by
+ *   name, and this is gchron_zone_id().
+ * - an offset, `"+05:30"`, or `"+00:19:32"` where it has seconds: the zone
+ *   came from gchron_zonedb_fixed() or gchron_zonedb_utc(), which is
+ *   `"+00:00"`.
+ * - `"TZ="` followed by a POSIX rule string: the zone came from
+ *   gchron_zonedb_posix().
+ *
+ * Neither of the last two forms can be a zone identifier, because neither `:`
+ * nor `=` may appear in one.
+ *
+ * NULL means that nothing names the zone: gchron_zonedb_local() read it from
+ * an `/etc/localtime` that is a plain file and found no name for it.
+ *
+ * For a zone of gchron_zonedb_memory() the identifier is the label the caller
+ * gave, and it restores only in a database that carries that name.
+ *
+ * @param zone The zone.
+ * @return A borrowed string that lives as long as the zone, or NULL.
+ */
+GCHRON_API const char * gchron_zone_restore_id(const GCHRON_Zone * zone);
+
+/**
+ * @brief The zone that gchron_zone_restore_id() described.
+ *
+ * A name is looked up as gchron_zonedb_zone() does, so the rules are those of
+ * @p db's release, which need not be the release the text was saved under.
+ * The offset and `TZ=` forms need no zone data and give the same zone in every
+ * database.
+ *
+ * The text is untrusted input: it is what a file or a message carried.
+ *
+ * @param db The database.
+ * @param restore_id The text. NUL-terminated.
+ * @param out Receives a borrowed zone on success; untouched on failure. Valid
+ *   until the database is destroyed.
+ * @return GCHRON_OK; GCHRON_ERR_UNSUPPORTED when this database has no zone of
+ *   that name; GCHRON_ERR_INVALID for a NULL argument or text that is none of
+ *   the three forms; GCHRON_ERR_FORMAT for a `TZ=` whose rule is not that
+ *   grammar; the other errors of gchron_zonedb_zone() and
+ *   gchron_zonedb_posix().
+ */
+GCHRON_API GCHRON_Result gchron_zonedb_restore(GCHRON_ZoneDb * db,
+    const char * restore_id, const GCHRON_Zone ** out);
 
 /**
  * @brief Write a human-readable description of a zone to a stream.

@@ -47,6 +47,17 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
     return 0;
   }
 
+  // What the zone says it can be restored from gives the zone back.
+  const char * restore_id = gchron_zone_restore_id(zone);
+  assert(restore_id != nullptr);
+  const GCHRON_Zone * restored = nullptr;
+  const GCHRON_Result again = gchron_zonedb_restore(db, restore_id, &restored);
+  assert(again == GCHRON_OK && restored == zone);
+  (void)again;
+  // And the input as restore text, which is how saved text arrives.
+  const GCHRON_Zone * other = nullptr;
+  (void)gchron_zonedb_restore(db, rule.c_str(), &other);
+
   static const int64_t kProbes[] = {
     -2208988800, -1, 0, 951782400, 1541300400, 1793511000, 2145916800,
     4102444800,

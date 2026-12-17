@@ -560,6 +560,8 @@ GCHRON_Result gchron_zonedb_zone(GCHRON_ZoneDb *, const char * id, const GCHRON_
 GCHRON_Result gchron_zonedb_fixed(GCHRON_ZoneDb *, int32_t offset_sec, const GCHRON_Zone ** out);
 GCHRON_Result gchron_zonedb_utc(GCHRON_ZoneDb *, const GCHRON_Zone ** out);
 GCHRON_Result gchron_zonedb_local(GCHRON_ZoneDb *, const GCHRON_Zone ** out);   /* §6.5 */
+const char *  gchron_zone_restore_id(const GCHRON_Zone *);                       /* §6.7 */
+GCHRON_Result gchron_zonedb_restore(GCHRON_ZoneDb *, const char * restore_id, const GCHRON_Zone ** out);
 const char *  gchron_zonedb_version(const GCHRON_ZoneDb *);                     /* "2026c" */
 GCHRON_Result gchron_zonedb_list(const GCHRON_ZoneDb *, ...);
 ```
@@ -675,6 +677,30 @@ instant after which the leap table is not trusted. Both are printed by
 `gchron_zonedb_dump()`. When a timestamp in a log is disputed, the first
 question is which rules produced it, and a library that cannot answer has
 made the dispute unresolvable.
+
+### 6.7 A newer release, and saving which zone was meant
+
+Zone rules change with little notice, so a program must be able to take a new
+release without being rebuilt. The data is outside the program wherever it is
+a directory: the system's, or one the program's owner ships and names with
+`gchron_zonedb_directory()`. A new release is taken by opening a new database;
+the old one, and every zone borrowed from it, stays valid until it is
+destroyed. The version is read at the open and a zone's file at the first
+lookup, so a release written over the old one in place shows through an open
+database for zones it had not loaded; a release installed in its own directory
+does not. The embedded table is the one copy that changes only with the
+library.
+
+A program that saves a zone - in a snapshot, a schedule, a settings file -
+saves which zone it meant, never the rules, so that the newer release governs
+what is restored. `gchron_zone_restore_id()` gives the text and
+`gchron_zonedb_restore()` reads it: an IANA identifier; `+05:30` (with
+`:SS` only for an offset that has seconds) for a fixed offset; or `TZ=` and the
+POSIX rule for a rule zone, which keeps the abbreviations the rule named.
+`gchron_zone_id()` is NULL for the last two, and stays so: it is the name that
+RFC 9557 writes and a formatter prints, and these zones have none. A local
+zone read from an `/etc/localtime` that is a plain file, with no name to be
+found for it, has nothing to be restored from, and says so with NULL.
 
 ---
 

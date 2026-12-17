@@ -114,6 +114,12 @@ struct GCHRON_Zone {
   char * id;                          /**< As asked for; NULL when anonymous. */
   char * canonical_id;                /**< What a link resolved to; may equal id. */
 
+  /**
+   * gchron_zone_restore_id()'s text for a zone with no @ref id: an offset, or
+   * `TZ=` and a rule. NULL otherwise.
+   */
+  char * restore_id;
+
   size_t transition_count;  /**< Entries in the two arrays below. */
   int64_t * transition_at;  /**< Strictly increasing Unix seconds. */
   uint8_t * transition_type;/**< Index into @ref types. */

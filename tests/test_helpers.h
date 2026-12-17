@@ -306,7 +306,9 @@ private:
 
 class FailingAllocator {
 public:
-  explicit FailingAllocator(int grants) : grants_(grants) {
+  /** With @p once, only the request after @p grants is refused. */
+  explicit FailingAllocator(int grants, bool once = false)
+      : grants_(grants), once_(once) {
     allocator_.ctx = this;
     allocator_.malloc_fn = &FailingAllocator::do_malloc;
     allocator_.calloc_fn = &FailingAllocator::do_calloc;
@@ -322,9 +324,13 @@ public:
   /** How many allocations were actually granted before the refusals began. */
   int granted() const { return granted_; }
 
+  /** Whether anything has been refused. */
+  bool refused() const { return refused_; }
+
 private:
   bool grant() {
-    if (granted_ >= grants_) {
+    if (granted_ >= grants_ && !(once_ && refused_)) {
+      refused_ = true;
       return false;
     }
     granted_ += 1;
@@ -351,6 +357,8 @@ private:
   GCHRON_Allocator allocator_{};
   int grants_;
   int granted_ = 0;
+  bool once_;
+  bool refused_ = false;
 };
 
 } // namespace gchrontest

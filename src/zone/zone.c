@@ -44,6 +44,13 @@ const char * gchron_zone_canonical_id(const GCHRON_Zone * zone) {
   return zone == NULL ? NULL : zone->canonical_id;
 }
 
+const char * gchron_zone_restore_id(const GCHRON_Zone * zone) {
+  if (zone == NULL) {
+    return NULL;
+  }
+  return zone->id != NULL ? zone->id : zone->restore_id;
+}
+
 bool gchron_zone_is_fixed(const GCHRON_Zone * zone) {
   return zone != NULL && zone->is_fixed;
 }
