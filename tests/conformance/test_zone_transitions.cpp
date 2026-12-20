@@ -15,6 +15,11 @@
  * second of it - so every one of them is a boundary, which is where an
  * off-by-one in the binary search or in the footer hand-over lives.
  *
+ * The TZif files read are the copies under `tests/data/tzif/zoneinfo`, made
+ * from the same tree at the same time as the vectors. tzdata revises history
+ * between releases, so a machine's own database is a different question:
+ * `make check-oracle-zoneinfo` asks that one.
+ *
  * Copyright 2026 by Corey Pennycuff
  */
 
@@ -85,6 +90,21 @@ std::vector<Row> load() {
   return rows;
 }
 
+/** The release named in the vector file's header, or empty. */
+std::string vector_release() {
+  std::ifstream in(gchrontest::data_dir() + "/vectors/zones/transitions.vec");
+  std::string line;
+  const std::string marker = "from zdump, tzdata ";
+  while (std::getline(in, line) && !line.empty() && line[0] == '#') {
+    size_t at = line.find(marker);
+    if (at != std::string::npos) {
+      std::string release = line.substr(at + marker.size());
+      return release.substr(0, release.find('.'));
+    }
+  }
+  return std::string();
+}
+
 /** `YYYY-MM-DDThh:mm:ss`, as the vector spells a civil reading. */
 std::string civil_string(const GCHRON_DateTime & dt) {
   char buffer[32];
@@ -100,8 +120,13 @@ std::string civil_string(const GCHRON_DateTime & dt) {
 class ZoneVectors : public ::testing::Test {
 protected:
   void SetUp() override {
-    ASSERT_EQ(GCHRON_OK, gchrontest::open_zonedb(&db_))
-        << "this machine has no system zoneinfo directory";
+    std::string fixture = gchrontest::data_dir() + "/tzif/zoneinfo";
+    ASSERT_EQ(GCHRON_OK,
+        gchron_zonedb_directory(fixture.c_str(), nullptr, nullptr, &db_))
+        << "missing zone files: " << fixture << " (run tools/oracle/zdump.py)";
+    // Both halves come from one run of the generator, so a difference here
+    // means only one of them was committed.
+    ASSERT_STREQ(vector_release().c_str(), gchron_zonedb_version(db_));
   }
   void TearDown() override { gchron_zonedb_destroy(db_); }
   GCHRON_ZoneDb * db_ = nullptr;
@@ -125,8 +150,7 @@ TEST_F(ZoneVectors, EveryTransitionAgreesWithZdump) {
       const GCHRON_Zone * zone = nullptr;
       GCHRON_Result result = gchron_zonedb_zone(db_, row.zone.c_str(), &zone);
       if (result != GCHRON_OK) {
-        // This machine's database does not have the zone the vectors were
-        // generated from. Counted and reported, never silently passed over:
+        // The fixture does not have a zone the vectors name. Counted and reported, never silently passed over:
         // design.md section 12 says skips are counted, never silent.
         ++missing_zones;
         zones[row.zone] = nullptr;
@@ -168,12 +192,12 @@ TEST_F(ZoneVectors, EveryTransitionAgreesWithZdump) {
   std::printf("[          ] %zu of %zu zdump rows checked", checked,
       rows.size());
   if (missing_zones > 0) {
-    std::printf("; %zu zones absent from this machine's database",
+    std::printf("; %zu zones absent from the fixture",
         missing_zones);
   }
   std::printf("\n");
   EXPECT_EQ(0u, missing_zones)
-      << "a zone the vectors cover is not installed here, so those rows "
+      << "a zone the vectors cover has no file in the fixture, so those rows "
          "checked nothing";
 }
 

@@ -1206,7 +1206,7 @@ below is produced by software this library did not write.
 | --- | --- | --- | --- |
 | civil ↔ epoch day, Gregorian | exhaustive round trip over ±100,000 years (7.3e7 days, seconds of runtime); property check over the full nine-digit range; Python `date.toordinal()` for years 1–9999 | `tests/unit/test_civil.cpp`; `tools/oracle/ordinal.py` | yes |
 | the 33 sample dates in every calendar | Reingold & Dershowitz, *Calendrical Calculations*, the sample-data appendix; the `convertdate` package, which implements their algorithms directly | `tools/oracle/calendars.py` → `tests/data/vectors/calendar/{julian,hybrid}.vec`, read by `tests/unit/test_calendar.cpp` | vectors committed; `convertdate` not installed here, so they cannot be regenerated on this machine |
-| every zone's every transition | **`zdump -v`** over all zones in the system database: the UTC instant and the civil time, offset, abbreviation and DST flag on both sides of every transition, from the reference implementation of the tzdb itself. Several hundred thousand assertions, regenerated when tzdata updates | `tools/oracle/zdump.py` → `tests/data/vectors/zones/transitions.vec` | `zdump` 2.41, tzdata 2026c |
+| every zone's every transition | **`zdump -v`** over all zones in the system database: the UTC instant and the civil time, offset, abbreviation and DST flag on both sides of every transition, from the reference implementation of the tzdb itself. Several hundred thousand assertions, regenerated when tzdata updates | `tools/oracle/zdump.py` → `tests/data/vectors/zones/transitions.vec`, beside copies of the TZif files it was asked about in `tests/data/tzif/zoneinfo/`, which are what the test reads | `zdump` 2.41, tzdata 2026c |
 | the same, independently | Python 3.13 `zoneinfo` reading the same TZif files through different code | `tools/oracle/zoneinfo_diff.py` + `tools/oracle/gchron_zone.c`, `make check-oracle-zoneinfo` | yes |
 | the **embedded** table - the one a Windows build has | two references, because a generated table can be wrong in two ways. **`tzdata.zi`**, the tzdb's own declaration of what a release contains, for the population: every `Z` must be present, every `L` present *as a link to the target it names*, and nothing else present at all. Then **Python `zoneinfo`** again for the offsets, over the same host tree, with a name this distribution does not ship as a file asked under the canonical name `tzdata.zi` gives it - which is how the backward-compatibility names CLDR hands Windows get checked at all | `tools/oracle/embedded_diff.py` + `tools/oracle/gchron_zone.c --db embedded`, `make check-oracle-embedded` | yes; half independent by construction, because the table is generated from the tree the reference reads - it separates two *readers*, not two sources |
 | POSIX TZ string evaluation | glibc's own `tzset` + `localtime_r` with `TZ` set to each footer string in the database, across a lattice of instants. The corpus is harvested from the system's own TZif files rather than written out | `tests/conformance/test_posixtz_tzset.cpp` - in process, because the oracle is a libc function | yes, in `make test` |
@@ -1225,6 +1225,12 @@ Regeneration is `make vectors`, gated per oracle by an environment variable
 as `regex` does, and the vectors are committed so that `make test` never
 needs an oracle. A CI with the oracles installed regenerates and fails on a
 diff; that is how a tzdata upgrade is noticed rather than absorbed.
+
+**`make test` does not compare committed zone vectors with the machine's own
+database.** tzdata revises history between releases (2026f moved rows of
+America/Sao_Paulo in the 1960s and Asia/Tehran in 1979 from where 2026c had
+them), so the transition vectors are read against TZif files committed with
+them. The system database is checked live, by `make check-oracle-zoneinfo`.
 
 **Skips are counted, never silent.** A run with no `zdump` says how many
 vectors it could not check.

@@ -21,7 +21,16 @@ Rows outside 1800-2100 are dropped.  `zdump` brackets its output with the ends
 of representable time, whose years run to ten digits and mean nothing to
 anybody; every transition any zone has ever had is inside the window.
 
-Usage:  tools/oracle/zdump.py [--out FILE] [zone...]
+The vectors are only comparable with the release they came from: tzdata
+revises history, not just the future. So the TZif files `zdump` is asked about
+are copied into `tests/data/tzif/zoneinfo/`, and the test reads those copies
+rather than whatever the machine running it happens to have. One run writes
+both, and they are committed together.
+
+Usage:  tools/oracle/zdump.py [--out FILE] [--fixture DIR] [zone...]
+
+The TZif files and the release name are taken from TZDIR (default
+/usr/share/zoneinfo).
 
 Copyright 2026 by Corey Pennycuff
 """
@@ -103,13 +112,22 @@ def parse_civil(text):
         return None
 
 
-def rows_for(zone, tzdir):
-    env = dict(os.environ)
-    env["TZ"] = zone
-    if tzdir:
-        env["TZDIR"] = tzdir
+def copy_zones(zones, tzdir, fixture, version):
+    """Replace the fixture tree with `zones` out of `tzdir`."""
+    if fixture.exists():
+        shutil.rmtree(fixture)
+    for zone in zones:
+        target = fixture / zone
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Follows links, so a zone that is a link upstream is a file here.
+        shutil.copyfile(pathlib.Path(tzdir) / zone, target)
+    (fixture / "+VERSION").write_text(version + "\n")
+
+
+def rows_for(zone, fixture):
+    # By absolute path, so that zdump reads the copy and nothing else.
     try:
-        output = subprocess.run(["zdump", "-v", zone], env=env,
+        output = subprocess.run(["zdump", "-v", str(fixture.resolve() / zone)],
                                 capture_output=True, text=True,
                                 check=False).stdout
     except OSError:
@@ -150,6 +168,7 @@ def tzdata_version(tzdir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default="tests/data/vectors/zones/transitions.vec")
+    parser.add_argument("--fixture", default="tests/data/tzif/zoneinfo")
     parser.add_argument("zones", nargs="*", default=None)
     args = parser.parse_args()
 
@@ -162,6 +181,13 @@ def main():
     version = tzdata_version(tzdir)
     zones = args.zones if args.zones else DEFAULT_ZONES
 
+    if version == "unknown":
+        sys.stderr.write("zdump.py: %s does not say which tzdata release it "
+                         "is\n" % tzdir)
+        return 1
+    fixture = pathlib.Path(args.fixture)
+    copy_zones(zones, tzdir, fixture, version)
+
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     count = 0
@@ -173,7 +199,7 @@ def main():
             "# it and the first second of it. Years %d-%d only.\n"
             % (version, YEAR_MIN, YEAR_MAX))
         for zone in zones:
-            for row in rows_for(zone, tzdir):
+            for row in rows_for(zone, fixture):
                 handle.write(row + "\n")
                 count += 1
     print("%s: %d rows from %d zones (tzdata %s)"
