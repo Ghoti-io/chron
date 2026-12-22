@@ -647,7 +647,7 @@ GCHRON_API GCHRON_Result gchron_zone_id_from_windows(const char * windows_name,
 /**
  * @brief The CLDR release the Windows mapping came from.
  *
- * @return The version, e.g. `"release-48 (tzdata 2021a)"`. Never NULL.
+ * @return The version, e.g. `"release-48-2 (tzdata 2021a)"`. Never NULL.
  */
 GCHRON_API const char * gchron_zone_windows_mapping_version(void);
 
