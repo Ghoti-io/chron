@@ -125,6 +125,41 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
          */
         assert(written == std::strlen(buffer.data()));
       }
+
+      // The UTF-16 writer says the same, one unit to a byte of ASCII, and its
+      // parts cover what it wrote.
+      GCHRON_FormatContext context{};
+      context.offset_sec = v.offset;
+      std::vector<uint16_t> units(bound);
+      std::vector<GCHRON_FormatPart> parts(16 * pattern_len + 1);
+      GCHRON_FormatOutput out{};
+      out.units = units.data();
+      out.unit_capacity = units.size();
+      out.parts = parts.data();
+      out.part_capacity = parts.size();
+      const GCHRON_Result wide =
+          gchron_format_datetime_utf16(format, &civil, &context, &out, &err);
+      if (wide != GCHRON_OK) {
+        // Bytes that are not text, or `%s`, which wants an instant.
+        assert(err.diag == GCHRON_DIAG_PATTERN_ENCODING
+            || err.diag == GCHRON_DIAG_FIELD_UNAVAILABLE);
+      }
+      else {
+        size_t covered = 0;
+        for (size_t i = 0; i < out.part_count; ++i) {
+          assert(parts[i].start == covered && parts[i].length != 0);
+          covered += parts[i].length;
+        }
+        assert(covered == out.unit_count);
+        assert(out.unit_count <= written);
+        size_t characters = 0;
+        for (size_t i = 0; i < written; ++i) {
+          const unsigned char c = static_cast<unsigned char>(buffer[i]);
+          characters += (c & 0xC0) != 0x80 ? 1 : 0;
+          characters += c >= 0xF0 ? 1 : 0;
+        }
+        assert(characters == out.unit_count);
+      }
     }
   }
 

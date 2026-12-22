@@ -187,23 +187,52 @@ static bool take_exact(Cursor * c, const char * want, size_t want_len) {
  * Names
  *--------------------------------------------------------------------------*/
 
-/** What kind of name a lookup is asking the provider for. */
-typedef enum {
-  NAME_MONTH,
-  NAME_WEEKDAY,
-  NAME_ERA,
-  NAME_DAY_PERIOD
-} NameKind;
+/**
+ * Whether UTF-8 text begins with a run of UTF-16, and how many bytes long.
+ *
+ * @param units Well-formed, which gchron_name_ask() has checked.
+ */
+static bool begins_with(const Cursor * c, const uint16_t * units,
+    size_t length, size_t * out_bytes) {
+  size_t at = c->pos;
+  size_t i;
 
-static const char * name_at(const GCHRON_Names * names, NameKind kind,
-    int index, GCHRON_NameWidth width) {
-  switch (kind) {
-    case NAME_MONTH:      return names->month(names, index, width);
-    case NAME_WEEKDAY:    return names->weekday(names, index, width);
-    case NAME_ERA:        return names->era(names, index, width);
-    case NAME_DAY_PERIOD: return names->day_period(names, index, width);
+  for (i = 0; i < length; ++i) {
+    uint32_t cp = units[i];
+    char bytes[4];
+    size_t count = 1;
+    if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < length) {
+      cp = 0x10000 + ((cp - 0xD800) << 10) + (units[++i] - 0xDC00u);
+    }
+    if (cp < 0x80) {
+      bytes[0] = (char)cp;
+    }
+    else {
+      size_t k;
+      count = cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+      for (k = count - 1; k > 0; --k) {
+        bytes[k] = (char)(0x80 | (cp & 0x3F));
+        cp >>= 6;
+      }
+      bytes[0] = (char)((0xF00u >> count) | cp);
+    }
+    if (c->len - at < count || memcmp(c->text + at, bytes, count) != 0) {
+      return false;
+    }
+    at += count;
   }
-  return NULL;
+  *out_bytes = at - c->pos;
+  return true;
+}
+
+/** Read one piece of a localised GMT format, or consume nothing. */
+static bool take_slice(Cursor * c, GCHRON_NameSlice want) {
+  size_t bytes;
+  if (!begins_with(c, want.units, want.length, &bytes)) {
+    return false;
+  }
+  c->pos += bytes;
+  return true;
 }
 
 /**
@@ -213,35 +242,42 @@ static const char * name_at(const GCHRON_Names * names, NameKind kind,
  * prefix - which is most of them, `Jun` and `June` - would otherwise stop at
  * the short one and leave `e` in the input for the next item to choke on.
  *
- * Every width is tried and not only the one the letter count asks for,
- * because a provider that has no name at a width is documented to fall back
- * to the abbreviated one, so the width a caller asked for is not reliably the
+ * Every width is tried, in both contexts, and not only the one the letter
+ * asks for, because a provider that has no name at a width is documented to
+ * fall back to another, so the width a caller asked for is not reliably the
  * width the text carries.
  *
+ * @param query Has the calendar and the zone filled in.
  * @param out_index Receives the index that matched.
  * @return `false` when nothing matched; the cursor does not move.
  */
-static bool take_name(Cursor * c, const GCHRON_Names * names, NameKind kind,
-    int low, int high, int count, int * out_index) {
+static bool take_name(Cursor * c, const GCHRON_Names * names,
+    const GCHRON_NameQuery * query, GCHRON_NameField field, int low, int high,
+    int * out_index) {
+  uint16_t scratch[GCHRON_NAME_MAX];
+  GCHRON_NameQuery ask = *query;
   size_t best_len = 0;
   int best_index = -1;
   int index;
   int w;
+  int standalone;
 
-  (void)count;
+  ask.field = field;
   for (index = low; index <= high; ++index) {
-    for (w = 0; w <= (int)GCHRON_NAME_SHORT; ++w) {
-      const char * name = name_at(names, kind, index, (GCHRON_NameWidth)w);
-      size_t name_len;
-      if (name == NULL) {
+    for (w = 0; w < 2 * ((int)GCHRON_NAME_SHORT + 1); ++w) {
+      GCHRON_NameText name;
+      size_t bytes;
+      standalone = w > (int)GCHRON_NAME_SHORT;
+      ask.context = standalone ? GCHRON_NAME_STANDALONE : GCHRON_NAME_FORMAT;
+      ask.width = (GCHRON_NameWidth)(w % ((int)GCHRON_NAME_SHORT + 1));
+      ask.index = index;
+      if (!gchron_name_ask(names, &ask, scratch, &name)
+          || name.units == NULL) {
         continue;
       }
-      name_len = strlen(name);
-      if (name_len <= best_len || name_len > c->len - c->pos) {
-        continue;
-      }
-      if (memcmp(c->text + c->pos, name, name_len) == 0) {
-        best_len = name_len;
+      if (begins_with(c, name.units, name.length, &bytes)
+          && bytes > best_len) {
+        best_len = bytes;
         best_index = index;
       }
     }
@@ -269,7 +305,7 @@ static bool take_two(Cursor * c, int * out) {
 }
 
 /**
- * Read an offset, in any of the shapes emit.c writes.
+ * Read an ISO 8601 or RFC 822 offset, in any of the shapes emit.c writes.
  *
  * Deliberately shape-directed rather than count-directed. `XX` writes
  * `+0530` and `XXX` writes `+05:30`, but `Z`..`ZZZ` append seconds only when
@@ -279,7 +315,7 @@ static bool take_two(Cursor * c, int * out) {
  * wrote. Accepting every shape and requiring the colons to be consistent
  * keeps the round trip exact without accepting `+05:3000`.
  *
- * @param style 0 for `X`, 1 for `x`, 2 for `Z`, 3 for `O`.
+ * @param style 0 for `X`, 1 for `x`, 2 for `Z`.
  */
 static bool take_offset(Cursor * c, int style, int32_t * out_sec,
     bool * out_unknown) {
@@ -292,24 +328,7 @@ static bool take_offset(Cursor * c, int style, int32_t * out_sec,
 
   *out_unknown = false;
 
-  if (style == 3) {
-    /*
-     * `O`: localised GMT. `GMT` alone is a *known* zero offset, which is what
-     * CLDR's `gmtZeroFormat` means and what every ICU up to 76.1 wrote for one
-     * - so reading it as anything else would misread text this library does not
-     * produce but does have to accept. An unknown offset arrives as `GMT-0` or
-     * `GMT-00:00` and is recognised below by the rule every other letter uses:
-     * a negative sign with a zero magnitude.
-     */
-    if (!take_exact(c, "GMT", 3)) {
-      return false;
-    }
-    if (at_end(c) || (peek(c) != '+' && peek(c) != '-')) {
-      *out_sec = 0;
-      return true;
-    }
-  }
-  else if (style != 1 && peek(c) == 'Z') {
+  if (style != 1 && peek(c) == 'Z') {
     /* `X` and `ZZZZZ` write `Z` for a zero offset; `x` never does. */
     c->pos += 1;
     *out_sec = 0;
@@ -323,16 +342,7 @@ static bool take_offset(Cursor * c, int style, int32_t * out_sec,
   negative = (peek(c) == '-');
   c->pos += 1;
 
-  if (style == 3) {
-    /* `GMT+8` and `GMT+08:00` are both written; the hour may be one digit. */
-    int64_t value;
-    if (!take_digits_adj(c, 1, 2, false, &value)) {
-      c->pos = start;
-      return false;
-    }
-    hours = (int)value;
-  }
-  else if (!take_two(c, &hours)) {
+  if (!take_two(c, &hours)) {
     c->pos = start;
     return false;
   }
@@ -387,6 +397,87 @@ static bool take_offset(Cursor * c, int style, int32_t * out_sec,
   return true;
 }
 
+/** Read `+8` or `+08:00` as one half of a localised GMT format spells it. */
+static bool take_gmt_hours(Cursor * c, const GCHRON_GmtShape * shape,
+    int side, int32_t * out_magnitude) {
+  int64_t hours;
+  int minutes = 0;
+  int seconds = 0;
+  size_t mark;
+
+  if (!take_slice(c, shape->sign[side])
+      || !take_digits_adj(c, 1, 2, false, &hours)) {
+    return false;
+  }
+  mark = c->pos;
+  if (take_slice(c, shape->middle[side]) && take_two(c, &minutes)) {
+    /* Seconds follow in the same style, for the local-mean-time offsets. */
+    mark = c->pos;
+    if (!take_slice(c, shape->middle[side]) || !take_two(c, &seconds)) {
+      seconds = 0;
+      c->pos = mark;
+    }
+    if (!take_slice(c, shape->end[side])) {
+      return false;
+    }
+  }
+  else {
+    minutes = 0;
+    c->pos = mark;
+  }
+  if (hours > 23 || minutes > 59 || seconds > 59) {
+    return false;
+  }
+  *out_magnitude = (int32_t)(hours * 3600 + minutes * 60 + seconds);
+  return take_slice(c, shape->after);
+}
+
+/**
+ * Read a localised GMT format: `O`, `OOOO` and `ZZZZ`.
+ *
+ * The provider says how it is spelled, as it did to the writer. A zero offset
+ * is read in the provider's own form for one, and as the format with nothing
+ * in it: `GMT` alone is what every ICU up to 76.1 wrote, so reading it as
+ * anything else would misread text this library does not produce but does have
+ * to accept. An unknown offset arrives as `GMT-0` or `GMT-00:00` and is
+ * recognised by the rule every other letter uses: a negative sign with a zero
+ * magnitude.
+ */
+static bool take_gmt(Cursor * c, const GCHRON_Names * names,
+    const GCHRON_NameQuery * query, int32_t * out_sec, bool * out_unknown) {
+  GCHRON_GmtShape shape;
+  GCHRON_Diag diag;
+  const size_t start = c->pos;
+  int32_t magnitude = 0;
+  int zero = 0;
+  int side;
+
+  *out_sec = 0;
+  *out_unknown = false;
+  if (!gchron_gmt_shape(names, query, &shape, &diag)) {
+    return false;
+  }
+  for (side = 0; side < 2; ++side) {
+    c->pos = start;
+    if (take_slice(c, shape.before)
+        && take_gmt_hours(c, &shape, side, &magnitude)) {
+      *out_sec = side == 0 ? magnitude : -magnitude;
+      *out_unknown = side == 1 && magnitude == 0;
+      return true;
+    }
+  }
+  c->pos = start;
+  if (take_name(c, names, query, GCHRON_NAME_FIELD_GMT_ZERO, 0, 0, &zero)) {
+    return true;
+  }
+  if (take_slice(c, shape.before) && take_slice(c, shape.after)
+      && c->pos != start && peek(c) != '+' && peek(c) != '-') {
+    return true;
+  }
+  c->pos = start;
+  return false;
+}
+
 /**
  * Whether an item starts by consuming digits.
  *
@@ -423,8 +514,9 @@ static bool item_is_numeric(const GCHRON_FormatItem * item) {
       /* Three letters or more is a name, which reads as one. */
       return item->count < 3;
     case GCHRON_ITEM_QUARTER:
-      /* Three or more writes `Q1`, whose `Q` is a boundary. */
-      return item->count < 3;
+      /* Three or four write `Q1`, whose `Q` is a boundary; five write the
+       * narrow name, which is a digit in every locale CLDR has. */
+      return item->count < 3 || item->count == 5;
     default:
       /* A literal, a name, an offset, a zone identifier, and the
        * space-padded forms, which find their own edge. */
@@ -439,38 +531,35 @@ static bool item_is_numeric(const GCHRON_FormatItem * item) {
 /**
  * Whether one item can be read back.
  *
- * `z` and `v` name a zone loosely - `EST` is US Eastern, Australian Eastern and
- * a handful of others, and `v` is looser still - so choosing among the
- * candidates needs CLDR's data and a preference order, which section 14
- * declines to ship. Those do not invert and cannot.
+ * The zone-name letters name a zone loosely - `EST` is US Eastern, Australian
+ * Eastern and a handful of others, `v` is looser still, and `VVV` says "New
+ * York" for more than one - so choosing among the candidates needs CLDR's data
+ * and a preference order, which section 14 declines to ship. `VV` is the
+ * identifier itself, and does invert.
  *
- * **`O`, `OOOO` and `ZZZZ` do.** This function used to refuse them on the
- * grounds that TR35 calls the localised GMT format a localised *name*, and that
- * "a locale that localises the word would not be readable at all, so refusing
- * it uniformly beats a reader that works only in the root locale". That reason
- * described a library this is not. `GCHRON_Names` has hooks for months,
- * weekdays, eras, day periods and the week rules, and none for `gmtFormat`,
- * `gmtZeroFormat` or `hourFormat` - so emit.c writes the literal `GMT` and
- * ASCII digits whatever provider it is handed. The *writer* works only in the
- * root locale, which makes a reader that does the same symmetric rather than a
- * compromise, and there is no locale that localises the word because nothing
- * can supply one.
+ * `b` and `B` say "noon" or "in the afternoon", and which hours that covers is
+ * the locale's to know. `r` and `U` give a year without saying which year of
+ * which calendar the rest of the text is in.
  *
- * What the old refusal cost was the defect it was hiding: this library emitted
- * `GMT+0` and could not read it. If `GCHRON_Names` ever grows a localised GMT
- * hook, this is the decision that has to be revisited, and the reader in
- * take_offset() is where the root-locale assumption lives.
+ * `O`, `OOOO` and `ZZZZ` invert because the provider that spelled the format
+ * for the writer spells it for the reader; see take_gmt().
  *
- * So nothing here turns on the letter count, and the parameter it briefly took
- * is gone again. It mattered for one commit, while `ZZZZ` was refused by the
- * scan and accepted by this function; making the scan read the localised GMT
- * format settled it from the other end, which is the better end. If a future
- * letter needs the count, Format.EveryPatternThatSaysItInvertsIsOneTheScanner-
- * WillTry is the test that will say so.
+ * Nothing here turns on the letter count, because a run whose count changes
+ * what it means compiles to a different kind. Format.EveryPatternThatSaysIt-
+ * InvertsIsOneTheScannerWillTry is the test that says this function and the
+ * scan agree.
  */
 static bool item_inverts(GCHRON_ItemKind kind) {
   switch (kind) {
     case GCHRON_ITEM_ZONE_ABBREV:
+    case GCHRON_ITEM_ZONE_GENERIC:
+    case GCHRON_ITEM_ZONE_SHORT_ID:
+    case GCHRON_ITEM_ZONE_CITY:
+    case GCHRON_ITEM_ZONE_LOCATION:
+    case GCHRON_ITEM_DAY_PERIOD_NOON:
+    case GCHRON_ITEM_DAY_PERIOD_FLEXIBLE:
+    case GCHRON_ITEM_CYCLIC_YEAR:
+    case GCHRON_ITEM_RELATED_YEAR:
       return false;
     default:
       return true;
@@ -573,6 +662,8 @@ GCHRON_Result gchron_format_parse(const GCHRON_Format * format,
     GCHRON_ParsedFields * out, GCHRON_Error * err) {
   GCHRON_PatternContext defaults;
   const GCHRON_Names * names;
+  const GCHRON_NameZone no_zone = { NULL, NULL, NULL, 0, false, 0 };
+  GCHRON_NameQuery query;
   Cursor c;
   size_t i;
   GCHRON_Result result;
@@ -593,6 +684,10 @@ GCHRON_Result gchron_format_parse(const GCHRON_Format * format,
     return gchron_fail(err, GCHRON_ERR_UNSUPPORTED, GCHRON_DIAG_NONE, 0, 0);
   }
   names = context->names != NULL ? context->names : gchron_names_english();
+  memset(&query, 0, sizeof(query));
+  query.calendar = context->calendar != NULL ? context->calendar
+                                             : gchron_calendar_gregorian();
+  query.zone = &no_zone;
 
   result = gchron_format_is_invertible(format, err);
   if (result != GCHRON_OK) {
@@ -641,7 +736,8 @@ GCHRON_Result gchron_format_parse(const GCHRON_Format * format,
         break;
 
       case GCHRON_ITEM_ERA:
-        if (!take_name(&c, names, NAME_ERA, 0, 1, count, &index)) {
+        if (!take_name(&c, names, &query, GCHRON_NAME_FIELD_ERA,
+                0, 1, &index)) {
           return gchron_fail(err, GCHRON_ERR_FORMAT, GCHRON_DIAG_PATTERN_NAME,
               began, 1);
         }
@@ -715,15 +811,15 @@ GCHRON_Result gchron_format_parse(const GCHRON_Format * format,
         break;
 
       case GCHRON_ITEM_QUARTER:
-        /* Quarter *names* are CLDR's and the root provider has none, so the
-         * emitter writes `Q1` for three letters or more. That is exactly as
-         * readable as the bare number. */
-        if (count >= 3 && !take_exact(&c, "Q", 1)) {
-          return gchron_fail(err, GCHRON_ERR_FORMAT,
-              GCHRON_DIAG_PATTERN_LITERAL, began, 1);
+        if (count >= 3) {
+          if (!take_name(&c, names, &query, GCHRON_NAME_FIELD_QUARTER, 1, 4,
+                  &index)) {
+            return gchron_fail(err, GCHRON_ERR_FORMAT,
+                GCHRON_DIAG_PATTERN_NAME, began, 1);
+          }
+          value = index;
         }
-        if (!take_digits_adj(&c, count >= 3 ? 1 : count, 1, exact, &value)
-            || value < 1 || value > 4) {
+        else if (!take_ranged(&c, count, 1, exact, 1, 4, &value)) {
           return gchron_fail(err, GCHRON_ERR_FORMAT,
               GCHRON_DIAG_PATTERN_DIGITS, began, 1);
         }
@@ -732,7 +828,8 @@ GCHRON_Result gchron_format_parse(const GCHRON_Format * format,
 
       case GCHRON_ITEM_MONTH:
         if (count >= 3) {
-          if (!take_name(&c, names, NAME_MONTH, 1, 12, count, &index)) {
+          if (!take_name(&c, names, &query, GCHRON_NAME_FIELD_MONTH,
+                1, 12, &index)) {
             return gchron_fail(err, GCHRON_ERR_FORMAT,
                 GCHRON_DIAG_PATTERN_NAME, began, 1);
           }
@@ -810,7 +907,8 @@ GCHRON_Result gchron_format_parse(const GCHRON_Format * format,
         break;
 
       case GCHRON_ITEM_WEEKDAY:
-        if (!take_name(&c, names, NAME_WEEKDAY, 1, 7, count, &index)) {
+        if (!take_name(&c, names, &query, GCHRON_NAME_FIELD_WEEKDAY,
+                1, 7, &index)) {
           return gchron_fail(err, GCHRON_ERR_FORMAT, GCHRON_DIAG_PATTERN_NAME,
               began, 1);
         }
@@ -819,7 +917,8 @@ GCHRON_Result gchron_format_parse(const GCHRON_Format * format,
 
       case GCHRON_ITEM_WEEKDAY_LOCAL:
         if (count >= 3) {
-          if (!take_name(&c, names, NAME_WEEKDAY, 1, 7, count, &index)) {
+          if (!take_name(&c, names, &query, GCHRON_NAME_FIELD_WEEKDAY,
+                1, 7, &index)) {
             return gchron_fail(err, GCHRON_ERR_FORMAT,
                 GCHRON_DIAG_PATTERN_NAME, began, 1);
           }
@@ -857,7 +956,8 @@ GCHRON_Result gchron_format_parse(const GCHRON_Format * format,
         break;
 
       case GCHRON_ITEM_DAY_PERIOD:
-        if (!take_name(&c, names, NAME_DAY_PERIOD, 0, 1, count, &index)) {
+        if (!take_name(&c, names, &query, GCHRON_NAME_FIELD_DAY_PERIOD,
+                0, 1, &index)) {
           return gchron_fail(err, GCHRON_ERR_FORMAT, GCHRON_DIAG_PATTERN_NAME,
               began, 1);
         }
@@ -1004,24 +1104,16 @@ GCHRON_Result gchron_format_parse(const GCHRON_Format * format,
       case GCHRON_ITEM_OFFSET_ISO:
       case GCHRON_ITEM_OFFSET_RFC822:
       case GCHRON_ITEM_OFFSET_LOCALISED: {
-        /*
-         * The same four styles emit.c writes, chosen the same way - `ZZZZ` is
-         * the long localised GMT format and not the RFC 822 offset its three
-         * shorter spellings are, so it reads as style 3 too.
-         *
-         * take_offset()'s style 3 branch was written with the rest of this and
-         * then reached by nothing: this arm listed only three kinds and
-         * computed only styles 0, 1 and 2. Twenty lines of documented reader
-         * for `GMT`, `GMT+8` and `GMT+08:00`, unreachable, while
-         * gchron_format_parse() refused every pattern that needed it.
-         */
-        int style = item->kind == GCHRON_ITEM_OFFSET_ISO ? 1
-            : item->kind == GCHRON_ITEM_OFFSET_LOCALISED ? 3
-            : item->kind != GCHRON_ITEM_OFFSET_RFC822 ? 0
-            : (item->count == 4 ? 3 : 2);
+        /* The same choice emit.c makes: `ZZZZ` is the long localised GMT
+         * format and not the RFC 822 offset its shorter spellings are. */
+        const bool localised = item->kind == GCHRON_ITEM_OFFSET_LOCALISED
+            || (item->kind == GCHRON_ITEM_OFFSET_RFC822 && count == 4);
+        const int style = item->kind == GCHRON_ITEM_OFFSET_ISO ? 1
+            : item->kind == GCHRON_ITEM_OFFSET_RFC822 ? 2 : 0;
         int32_t offset = 0;
         bool unknown = false;
-        if (!take_offset(&c, style, &offset, &unknown)) {
+        if (localised ? !take_gmt(&c, names, &query, &offset, &unknown)
+                      : !take_offset(&c, style, &offset, &unknown)) {
           return gchron_fail(err, GCHRON_ERR_FORMAT,
               GCHRON_DIAG_PATTERN_DIGITS, began, 1);
         }
@@ -1046,6 +1138,14 @@ GCHRON_Result gchron_format_parse(const GCHRON_Format * format,
         break;
 
       case GCHRON_ITEM_ZONE_ABBREV:
+      case GCHRON_ITEM_ZONE_GENERIC:
+      case GCHRON_ITEM_ZONE_SHORT_ID:
+      case GCHRON_ITEM_ZONE_CITY:
+      case GCHRON_ITEM_ZONE_LOCATION:
+      case GCHRON_ITEM_DAY_PERIOD_NOON:
+      case GCHRON_ITEM_DAY_PERIOD_FLEXIBLE:
+      case GCHRON_ITEM_CYCLIC_YEAR:
+      case GCHRON_ITEM_RELATED_YEAR:
       case GCHRON_ITEM_COUNT:
       default:
         /* gchron_format_is_invertible() ran first and refused these. */
@@ -1076,9 +1176,6 @@ GCHRON_Result gchron_format_parse(const GCHRON_Format * format,
 static bool has(const GCHRON_ParsedFields * f, uint32_t bit) {
   return (f->present & bit) != 0;
 }
-
-/** The day this library counts epoch days from, as a Modified Julian Day. */
-#define MJD_AT_EPOCH INT64_C(40587)
 
 /**
  * Check that one derived fact agrees with what the text also said.
@@ -1113,9 +1210,10 @@ GCHRON_Result gchron_parsed_to_date(const GCHRON_ParsedFields * fields,
   calendar = (context != NULL) ? context->calendar : NULL;
 
   if (has(fields, GCHRON_FIELD_MODIFIED_JULIAN)) {
-    /* A Modified Julian Day names a day outright; nothing else is needed and
+    /* A Julian Day names a day outright; nothing else is needed and
      * nothing else is consulted. */
-    if (!gchron_sub_i64(fields->modified_julian, MJD_AT_EPOCH, &epoch_day)) {
+    if (!gchron_sub_i64(fields->modified_julian, GCHRON_LDML_JULIAN_EPOCH,
+            &epoch_day)) {
       return gchron_fail(err, GCHRON_ERR_RANGE, GCHRON_DIAG_NONE, 0, 0);
     }
     result = gchron_date_from_epoch_day(epoch_day, &date);

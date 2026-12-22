@@ -115,21 +115,21 @@ TEST(Format, AnUnterminatedQuoteIsAnErrorWithAPosition) {
 /*
  * TR35 reserves every ASCII letter as a pattern character, so an
  * unrecognised one is a pattern this library does not implement rather than a
- * literal. Treating it as a literal is how `b` in a pattern silently becomes
- * the letter b instead of an error a caller can act on.
+ * literal. Treating it as a literal is how `C` in a pattern silently becomes
+ * the letter C instead of an error a caller can act on.
  */
 TEST(Format, AnUnknownPatternLetterIsRefusedRatherThanTakenAsText) {
   GCHRON_Format * format = nullptr;
   GCHRON_Error err{};
   EXPECT_EQ(GCHRON_ERR_UNSUPPORTED,
-      gchron_format_compile("HH:mm b", 7, GCHRON_FORMAT_LDML, nullptr,
+      gchron_format_compile("HH:mm C", 7, GCHRON_FORMAT_LDML, nullptr,
           nullptr, &format, &err));
   EXPECT_EQ(GCHRON_DIAG_PATTERN_LETTER_UNKNOWN, err.diag);
   EXPECT_EQ(6u, err.offset);
 
   // Quoted, it is text and is fine.
   GCHRON_OffsetDateTime odt = sample();
-  EXPECT_EQ("15:30 b", with_pattern("HH:mm 'b'", odt));
+  EXPECT_EQ("15:30 C", with_pattern("HH:mm 'C'", odt));
 }
 
 TEST(Format, TheCompilerIsBounded) {
@@ -342,10 +342,7 @@ TEST(Format, IsInvertibleAgreesWithWhatTheScannerActuallyDoes) {
     { "x", "+00", true }, { "xxxxx", "-08:00", true },
     { "Z", "+0000", true }, { "ZZ", "+0000", true }, { "ZZZ", "+0000", true },
     { "ZZZZZ", "Z", true },
-    // The localised GMT format, by either spelling. Readable in root, which is
-    // the only locale the writer has: GCHRON_Names carries no hook for
-    // `gmtFormat` or `gmtZeroFormat`, so emit.c writes the literal `GMT`
-    // whatever provider it is given.
+    // The localised GMT format, by either spelling, as the provider has it.
     { "ZZZZ", "GMT-08:00", true },
     { "O", "GMT-8", true },
     { "OOOO", "GMT-08:00", true },
@@ -846,30 +843,31 @@ TEST(Format, TheZoneLettersWorkOnAZonedValue) {
 TEST(Format, TheNamesProviderIsWhereNamesComeFrom) {
   // A provider that speaks nothing but nonsense still drives the formatter,
   // which is the whole point of the seam.
-  struct Silly {
-    static const char * month(const GCHRON_Names *, int m, GCHRON_NameWidth) {
-      static const char * const NAMES[13] = {
-        nullptr, "one", "two", "three", "four", "five", "six", "seven",
-        "eight", "nine", "ten", "eleven", "twelve"
-      };
-      return (m < 1 || m > 12) ? nullptr : NAMES[m];
-    }
-    static const char * weekday(const GCHRON_Names *, int, GCHRON_NameWidth) {
-      return "day";
-    }
-    static const char * era(const GCHRON_Names *, int, GCHRON_NameWidth) {
-      return "era";
-    }
-    static const char * period(const GCHRON_Names *, int, GCHRON_NameWidth) {
-      return "half";
-    }
-  };
   GCHRON_Names silly{};
   silly.id = "silly";
-  silly.month = Silly::month;
-  silly.weekday = Silly::weekday;
-  silly.era = Silly::era;
-  silly.day_period = Silly::period;
+  silly.name = [](const GCHRON_Names *, const GCHRON_NameQuery * query,
+      uint16_t *, GCHRON_NameText * out) {
+    static const std::u16string NINE = u"nine";
+    static const std::u16string DAY = u"day";
+    static const std::u16string ERA = u"era";
+    static const std::u16string HALF = u"half";
+    const std::u16string * name = nullptr;
+    switch (query->field) {
+      case GCHRON_NAME_FIELD_MONTH:
+        name = query->index == 9 ? &NINE : nullptr;
+        break;
+      case GCHRON_NAME_FIELD_WEEKDAY: name = &DAY; break;
+      case GCHRON_NAME_FIELD_ERA: name = &ERA; break;
+      case GCHRON_NAME_FIELD_DAY_PERIOD: name = &HALF; break;
+      default: break;
+    }
+    if (name == nullptr) {
+      return false;
+    }
+    out->units = reinterpret_cast<const uint16_t *>(name->data());
+    out->length = name->size();
+    return true;
+  };
   silly.first_day_of_week = 1;
   silly.minimum_days_in_first_week = 4;
 
@@ -889,8 +887,6 @@ TEST(Format, TheNamesProviderIsWhereNamesComeFrom) {
 
   // And the one this library ships never reads a locale setting.
   EXPECT_STREQ("root", gchron_names_english()->id);
-  EXPECT_STREQ("September", gchron_names_english()->month(
-      gchron_names_english(), 9, GCHRON_NAME_WIDE));
 }
 
 /*
@@ -917,9 +913,7 @@ TEST(Format, TheNamesProviderIsWhereNamesComeFrom) {
  *     unknown offset, so the promise held for one value of one flag.
  *   - It refused `O` and `OOOO` while take_offset() carried a complete,
  *     documented reader for `GMT`, `GMT+8` and `GMT+08:00` that no call site
- *     reached - twenty lines that could not run, under a refusal whose stated
- *     reason (a locale that localises the word) describes a library this is
- *     not, since GCHRON_Names has no hook for `gmtFormat`.
+ *     reached - twenty lines that could not run.
  *
  * So this sweeps the same generated population TheDeclaredBoundReallyBounds-
  * EveryPattern does - every letter, every count that compiles - rather than a

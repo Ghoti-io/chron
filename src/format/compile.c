@@ -41,6 +41,7 @@
 
 #include <ghoti.io/cutil/allocator.h>
 #include <ghoti.io/cutil/safemath.h>
+#include <ghoti.io/cutil/utf.h>
 
 #include "../core/core_internal.h"
 #include "format_internal.h"
@@ -57,10 +58,14 @@ typedef struct Builder {
   size_t max_items;
   /** Where in the pattern the item being pushed came from. */
   size_t pattern_at;
+  /** The LDML letter it came from, or NUL. */
+  char letter;
+  /** The arrays are the caller's and do not grow. */
+  bool is_fixed;
 } Builder;
 
 /*
- * Three guards in the two functions below are deliberately unreachable from
+ * Some guards in the two functions below are deliberately unreachable from
  * any pattern, and are recorded here so that the next coverage triage does
  * not have to work it out again:
  *
@@ -70,6 +75,9 @@ typedef struct Builder {
  *     by default, but a caller may set that limit to 0, which means no cap,
  *     and `size_t` is 32 bits on some of the platforms this is meant to
  *     build for. They stay.
+ *   - the `is_fixed` refusals. The caller's arrays hold what the longest
+ *     pattern it passes can need: an item and its literal bytes take at least
+ *     as many bytes of pattern.
  *   - `push_literal`'s `len == 0` return. Both call sites consume at least
  *     one byte before calling, so no pattern produces an empty run today;
  *     the guard is for the next call site rather than for this one.
@@ -89,6 +97,9 @@ static GCHRON_Result push_item(Builder * b, GCHRON_ItemKind kind, int count) {
     size_t capacity = b->item_capacity == 0 ? 16 : b->item_capacity * 2;
     size_t bytes;
     GCHRON_FormatItem * grown;
+    if (b->is_fixed) {
+      return GCHRON_ERR_LIMIT;
+    }
     if (!gcu_safe_mul_size(capacity, sizeof(GCHRON_FormatItem), &bytes)) {
       return GCHRON_ERR_OOM;
     }
@@ -102,6 +113,8 @@ static GCHRON_Result push_item(Builder * b, GCHRON_ItemKind kind, int count) {
   }
   b->items[b->item_count].kind = kind;
   b->items[b->item_count].count = (uint16_t)count;
+  b->items[b->item_count].letter =
+      kind == GCHRON_ITEM_LITERAL ? '\0' : b->letter;
   b->items[b->item_count].literal_at = 0;
   b->items[b->item_count].literal_len = 0;
   b->items[b->item_count].pattern_at = (uint32_t)b->pattern_at;
@@ -123,6 +136,9 @@ static GCHRON_Result push_literal(Builder * b, const char * text,
   if (needed > b->literal_capacity) {
     size_t capacity = b->literal_capacity == 0 ? 32 : b->literal_capacity;
     char * grown;
+    if (b->is_fixed) {
+      return GCHRON_ERR_LIMIT;
+    }
     while (capacity < needed) {
       if (capacity > (size_t)-1 / 2) {
         return GCHRON_ERR_OOM;
@@ -165,13 +181,20 @@ static GCHRON_Result push_literal(Builder * b, const char * text,
   return GCHRON_OK;
 }
 
-/** Which item an LDML pattern letter produces, or -1 for an unknown one. */
-static int ldml_kind(char letter) {
+/**
+ * Which item a run of an LDML pattern letter produces.
+ *
+ * @return The kind, -1 for an unknown letter, or -2 for a count TR35 gives no
+ *   meaning to and ICU writes nothing for.
+ */
+static int ldml_kind(char letter, int count) {
   switch (letter) {
     case 'G': return GCHRON_ITEM_ERA;
     case 'y': return GCHRON_ITEM_YEAR;
     case 'Y': return GCHRON_ITEM_WEEK_YEAR;
     case 'u': return GCHRON_ITEM_EXTENDED_YEAR;
+    case 'U': return GCHRON_ITEM_CYCLIC_YEAR;
+    case 'r': return GCHRON_ITEM_RELATED_YEAR;
     case 'Q': case 'q': return GCHRON_ITEM_QUARTER;
     case 'M': case 'L': return GCHRON_ITEM_MONTH;
     case 'w': return GCHRON_ITEM_WEEK_OF_YEAR;
@@ -183,6 +206,8 @@ static int ldml_kind(char letter) {
     case 'E': return GCHRON_ITEM_WEEKDAY;
     case 'e': case 'c': return GCHRON_ITEM_WEEKDAY_LOCAL;
     case 'a': return GCHRON_ITEM_DAY_PERIOD;
+    case 'b': return GCHRON_ITEM_DAY_PERIOD_NOON;
+    case 'B': return GCHRON_ITEM_DAY_PERIOD_FLEXIBLE;
     case 'h': return GCHRON_ITEM_HOUR_1_12;
     case 'H': return GCHRON_ITEM_HOUR_0_23;
     case 'K': return GCHRON_ITEM_HOUR_0_11;
@@ -192,7 +217,16 @@ static int ldml_kind(char letter) {
     case 'S': return GCHRON_ITEM_FRACTION;
     case 'A': return GCHRON_ITEM_MILLIS_OF_DAY;
     case 'z': return GCHRON_ITEM_ZONE_ABBREV;
-    case 'V': case 'v': return GCHRON_ITEM_ZONE_ID;
+    case 'v':
+      return count == 1 || count == 4 ? GCHRON_ITEM_ZONE_GENERIC : -2;
+    case 'V':
+      switch (count) {
+        case 1: return GCHRON_ITEM_ZONE_SHORT_ID;
+        case 2: return GCHRON_ITEM_ZONE_ID;
+        case 3: return GCHRON_ITEM_ZONE_CITY;
+        case 4: return GCHRON_ITEM_ZONE_LOCATION;
+        default: return -2;
+      }
     case 'X': return GCHRON_ITEM_OFFSET_ISO_Z;
     case 'x': return GCHRON_ITEM_OFFSET_ISO;
     case 'Z': return GCHRON_ITEM_OFFSET_RFC822;
@@ -274,13 +308,18 @@ static GCHRON_Result compile_ldml(Builder * b, const char * pattern,
             GCHRON_DIAG_PATTERN_LETTER_RUN, start, i - start);
       }
       b->pattern_at = start;
-      kind = ldml_kind(c);
+      b->letter = c;
+      kind = ldml_kind(c, count);
+      if (kind == -2) {
+        return gchron_fail(err, GCHRON_ERR_UNSUPPORTED,
+            GCHRON_DIAG_PATTERN_LETTER_RUN, start, i - start);
+      }
       if (kind < 0) {
         /*
          * TR35 reserves every ASCII letter as a pattern character, so an
          * unrecognised one is a pattern this library does not implement
-         * rather than a literal. Treating it as a literal is how `b` in a
-         * pattern silently becomes the letter b instead of an error.
+         * rather than a literal. Treating it as a literal is how `C` in a
+         * pattern silently becomes the letter C instead of an error.
          */
         return gchron_fail(err, GCHRON_ERR_UNSUPPORTED,
             GCHRON_DIAG_PATTERN_LETTER_UNKNOWN, start, i - start);
@@ -490,7 +529,11 @@ static size_t item_bound(const GCHRON_FormatItem * item) {
     case GCHRON_ITEM_WEEKDAY_LOCAL: return 32;
     case GCHRON_ITEM_ZONE_ABBREV: return 40;
     case GCHRON_ITEM_ZONE_ID: return 64;
+    case GCHRON_ITEM_ZONE_GENERIC: case GCHRON_ITEM_ZONE_SHORT_ID:
+    case GCHRON_ITEM_ZONE_CITY: case GCHRON_ITEM_ZONE_LOCATION:
+      return 40;
     case GCHRON_ITEM_YEAR: case GCHRON_ITEM_WEEK_YEAR:
+    case GCHRON_ITEM_CYCLIC_YEAR: case GCHRON_ITEM_RELATED_YEAR:
     case GCHRON_ITEM_EXTENDED_YEAR:
       /*
        * The widest year is nine digits, and the count can ask for more
@@ -513,6 +556,54 @@ static size_t item_bound(const GCHRON_FormatItem * item) {
   }
 }
 
+/** Check a request, and run the compiler it names over @p b. */
+static GCHRON_Result compile_with(Builder * b, const char * pattern,
+    size_t len, GCHRON_FormatSyntax syntax, const GCHRON_Limits * limits,
+    GCHRON_Format * out, GCHRON_Error * err) {
+  GCHRON_Result result;
+  size_t bound = 1; /* the terminating NUL */
+  size_t i;
+
+  if (limits->max_format_length != 0 && len > limits->max_format_length) {
+    return gchron_fail(err, GCHRON_ERR_LIMIT, GCHRON_DIAG_INPUT_TOO_LONG,
+        limits->max_format_length, 0);
+  }
+  b->max_items = limits->max_format_items;
+  result = (syntax == GCHRON_FORMAT_STRFTIME)
+      ? compile_strftime(b, pattern, len, err)
+      : compile_ldml(b, pattern, len, err);
+  if (result != GCHRON_OK) {
+    return result;
+  }
+  for (i = 0; i < b->item_count; ++i) {
+    if (!gcu_safe_add_size(bound, item_bound(&b->items[i]), &bound)) {
+      return GCHRON_ERR_LIMIT;
+    }
+  }
+
+  out->allocator = b->allocator;
+  out->items = b->items;
+  out->item_count = b->item_count;
+  out->literals = b->literals;
+  out->literal_bytes = b->literal_bytes;
+  out->max_length = bound;
+  out->is_static = false;
+  /* Literal by literal: two halves of a character with a field between them
+   * would be well-formed taken together. */
+  out->is_unicode = true;
+  for (i = 0; i < b->item_count; ++i) {
+    const GCHRON_FormatItem * item = &b->items[i];
+    if (item->kind == GCHRON_ITEM_LITERAL
+        && gcu_utf8_to_utf16_n(b->literals + item->literal_at,
+               item->literal_len, NULL, 0, GCU_UTF_REFUSE, NULL, NULL)
+            != GCU_UTF_OK) {
+      out->is_unicode = false;
+    }
+  }
+  out->in_utc = false;
+  return GCHRON_OK;
+}
+
 GCHRON_Result gchron_format_compile_into(const char * pattern, size_t len,
     GCHRON_FormatSyntax syntax, const GCHRON_Limits * limits,
     const GCHRON_Allocator * allocator, GCHRON_Format * out,
@@ -520,8 +611,6 @@ GCHRON_Result gchron_format_compile_into(const char * pattern, size_t len,
   Builder b;
   GCHRON_Limits defaults;
   GCHRON_Result result;
-  size_t i;
-  size_t bound = 1; /* the terminating NUL */
 
   if (pattern == NULL || out == NULL) {
     return gchron_fail(err, GCHRON_ERR_INVALID, GCHRON_DIAG_NONE, 0, 0);
@@ -530,40 +619,155 @@ GCHRON_Result gchron_format_compile_into(const char * pattern, size_t len,
     gchron_limits_default(&defaults);
     limits = &defaults;
   }
-  if (limits->max_format_length != 0 && len > limits->max_format_length) {
-    return gchron_fail(err, GCHRON_ERR_LIMIT, GCHRON_DIAG_INPUT_TOO_LONG,
-        limits->max_format_length, 0);
-  }
-
   memset(&b, 0, sizeof(b));
   b.allocator = allocator;
-  b.max_items = limits->max_format_items;
-
-  result = (syntax == GCHRON_FORMAT_STRFTIME)
-      ? compile_strftime(&b, pattern, len, err)
-      : compile_ldml(&b, pattern, len, err);
+  result = compile_with(&b, pattern, len, syntax, limits, out, err);
   if (result != GCHRON_OK) {
     gcu_allocator_free(allocator, b.items);
     gcu_allocator_free(allocator, b.literals);
-    return result;
   }
+  return result;
+}
 
-  for (i = 0; i < b.item_count; ++i) {
-    size_t part = item_bound(&b.items[i]);
-    if (!gcu_safe_add_size(bound, part, &bound)) {
-      gcu_allocator_free(allocator, b.items);
-      gcu_allocator_free(allocator, b.literals);
-      return GCHRON_ERR_LIMIT;
+/*--------------------------------------------------------------------------*
+ * Patterns in UTF-16
+ *--------------------------------------------------------------------------*/
+
+/** Code units of UTF-16 in the first @p bytes of some valid UTF-8. */
+static size_t units_in(const char * text, size_t bytes) {
+  size_t units = 0;
+  size_t i;
+
+  for (i = 0; i < bytes; ++i) {
+    unsigned char c = (unsigned char)text[i];
+    units += (c & 0xC0) != 0x80 ? 1 : 0;
+    units += c >= 0xF0 ? 1 : 0;
+  }
+  return units;
+}
+
+/** Restate an error and the items' positions in code units. */
+static void to_units(const char * text, GCHRON_FormatItem * items,
+    size_t item_count, GCHRON_Error * err) {
+  size_t bytes = 0;
+  size_t units = 0;
+  size_t i;
+
+  /* The items are in pattern order, so one pass over the text does. */
+  for (i = 0; i < item_count; ++i) {
+    size_t at = items[i].pattern_at;
+    if (at > bytes) {
+      units += units_in(text + bytes, at - bytes);
+      bytes = at;
+    }
+    items[i].pattern_at = (uint32_t)units;
+  }
+  if (err != NULL) {
+    /* Only letters and quotes are complained of, and those are ASCII, so the
+     * length is the same in both. */
+    err->offset = units_in(text, err->offset);
+  }
+}
+
+/** Convert a pattern into @p text, or say where it is not Unicode. */
+static GCHRON_Result pattern_to_utf8(const uint16_t * pattern, size_t len,
+    char * text, size_t capacity, size_t * out_bytes, GCHRON_Error * err) {
+  size_t at = 0;
+
+  if (gcu_utf16_to_utf8_n(pattern, len, text, capacity, GCU_UTF_REFUSE,
+          out_bytes, &at) != GCU_UTF_OK) {
+    return gchron_fail(err, GCHRON_ERR_FORMAT, GCHRON_DIAG_PATTERN_ENCODING,
+        at, 1);
+  }
+  return GCHRON_OK;
+}
+
+GCHRON_Result gchron_format_compile_utf16(const uint16_t * pattern,
+    size_t len, const GCHRON_Limits * limits,
+    const GCHRON_Allocator * allocator, GCHRON_Format ** out,
+    GCHRON_Error * err) {
+  GCHRON_Limits effective;
+  GCHRON_Error failure;
+  GCHRON_Format * format = NULL;
+  char * text;
+  size_t bytes = 0;
+  size_t capacity;
+  GCHRON_Result result;
+
+  gchron_error_clear(err);
+  gchron_error_clear(&failure);
+  if (out == NULL || (pattern == NULL && len != 0)) {
+    return gchron_fail(err, GCHRON_ERR_INVALID, GCHRON_DIAG_NONE, 0, 0);
+  }
+  if (limits != NULL) {
+    effective = *limits;
+  }
+  else {
+    gchron_limits_default(&effective);
+  }
+  if (effective.max_format_length != 0 && len > effective.max_format_length) {
+    return gchron_fail(err, GCHRON_ERR_LIMIT, GCHRON_DIAG_INPUT_TOO_LONG,
+        effective.max_format_length, 0);
+  }
+  if (!gcu_safe_mul_size(len, 3, &capacity)
+      || !gcu_safe_add_size(capacity, 1, &capacity)) {
+    return GCHRON_ERR_LIMIT;
+  }
+  if (allocator == NULL) {
+    allocator = gchron_allocator_default();
+  }
+  text = (char *)gcu_allocator_malloc(allocator, capacity);
+  if (text == NULL) {
+    return gchron_fail(err, GCHRON_ERR_OOM, GCHRON_DIAG_NONE, 0, 0);
+  }
+  result = pattern_to_utf8(pattern, len, text, capacity, &bytes, err);
+  if (result == GCHRON_OK) {
+    effective.max_format_length = 0; /* checked above, in code units */
+    result = gchron_format_compile(text, bytes, GCHRON_FORMAT_LDML,
+        &effective, allocator, &format, &failure);
+    to_units(text, format != NULL ? format->items : NULL,
+        format != NULL ? format->item_count : 0, &failure);
+    if (result == GCHRON_OK) {
+      *out = format;
+    }
+    else {
+      (void)gchron_fail(err, result, failure.diag, failure.offset,
+          failure.length);
     }
   }
+  gcu_allocator_free(allocator, text);
+  return result;
+}
 
-  out->allocator = allocator;
-  out->items = b.items;
-  out->item_count = b.item_count;
-  out->literals = b.literals;
-  out->literal_bytes = b.literal_bytes;
-  out->max_length = bound;
-  out->is_static = false;
+GCHRON_Result gchron_format_compile_fixed(const uint16_t * pattern,
+    size_t len, GCHRON_FormatItem * items, char * literals,
+    GCHRON_Format * out, GCHRON_Error * err) {
+  char text[GCHRON_FIXED_BYTES];
+  GCHRON_Limits limits;
+  GCHRON_Error failure;
+  Builder b;
+  size_t bytes = 0;
+  GCHRON_Result result;
+
+  result = pattern_to_utf8(pattern, len, text, sizeof(text), &bytes, err);
+  if (result != GCHRON_OK) {
+    return result;
+  }
+  memset(&limits, 0, sizeof(limits)); /* the arrays are the limit */
+  gchron_error_clear(&failure);
+  memset(&b, 0, sizeof(b));
+  b.items = items;
+  b.item_capacity = GCHRON_FIXED_ITEMS;
+  b.literals = literals;
+  b.literal_capacity = GCHRON_FIXED_BYTES;
+  b.is_fixed = true;
+  result = compile_with(&b, text, bytes, GCHRON_FORMAT_LDML, &limits, out,
+      &failure);
+  to_units(text, items, b.item_count, &failure);
+  if (result != GCHRON_OK) {
+    return gchron_fail(err, result, failure.diag, failure.offset,
+        failure.length);
+  }
   return GCHRON_OK;
 }
 

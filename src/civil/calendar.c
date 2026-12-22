@@ -99,6 +99,7 @@ static const GCHRON_Calendar GREGORIAN = {
   gregorian_is_leap_year,
   7,
   GREGORIAN_WEEK_EPOCH,
+  NULL,
   NULL
 };
 
@@ -275,6 +276,7 @@ static const GCHRON_Calendar JULIAN = {
    * the same one: the days of the week ran on through the reform, which is
    * the one thing about October 1582 that did not change. */
   GREGORIAN_WEEK_EPOCH,
+  NULL,
   NULL
 };
 
@@ -382,6 +384,53 @@ GCHRON_Result gchron_calendar_is_leap_year(const GCHRON_Calendar * calendar,
     return GCHRON_ERR_RANGE;
   }
   *out = cal->is_leap_year(cal, year);
+  return GCHRON_OK;
+}
+
+GCHRON_Result gchron_calendar_fields(const GCHRON_Calendar * calendar,
+    const GCHRON_Date * date, GCHRON_CalendarFields * out) {
+  const GCHRON_Calendar * cal = effective(calendar);
+  GCHRON_CalendarFields fields;
+  GCHRON_Date begins;
+  int64_t epoch_day;
+  GCHRON_Result result;
+
+  if (date == NULL || out == NULL) {
+    return GCHRON_ERR_INVALID;
+  }
+  result = gchron_calendar_to_epoch_day(cal, date, &epoch_day);
+  if (result != GCHRON_OK) {
+    return result;
+  }
+  memset(&fields, 0, sizeof(fields));
+  if (cal->fields != NULL) {
+    result = cal->fields(cal, date, &fields);
+    if (result == GCHRON_OK) {
+      *out = fields;
+    }
+    return result;
+  }
+  fields.era = date->year > 0 ? 1 : 0;
+  fields.era_year = date->year > 0 ? date->year : 1 - (int64_t)date->year;
+  fields.month = date->month;
+  fields.leap_year = cal->is_leap_year(cal, date->year);
+  if (cal == &GREGORIAN) {
+    fields.has_related_year = true;
+    fields.related_year = date->year;
+  }
+  else {
+    /* The first day of a year at the edge of the range can fall outside the
+     * Gregorian one; the rest of the date is still good. */
+    begins.year = date->year;
+    begins.month = 1;
+    begins.day = 1;
+    if (cal->to_epoch_day(cal, &begins, &epoch_day) == GCHRON_OK
+        && gchron_date_from_epoch_day(epoch_day, &begins) == GCHRON_OK) {
+      fields.has_related_year = true;
+      fields.related_year = begins.year;
+    }
+  }
+  *out = fields;
   return GCHRON_OK;
 }
 

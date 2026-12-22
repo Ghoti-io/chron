@@ -42,8 +42,8 @@ extern "C" {
 /**
  * @brief Result code for every operation in the library that can fail.
  *
- * The first nine are the suite's vocabulary (CONVENTIONS.md section 5). The
- * last four are this domain's, and each exists because folding it into one of
+ * The first nine are the vocabulary the Ghoti.io libraries share. The last
+ * four are this domain's, and each exists because folding it into one of
  * the nine would make it indistinguishable from something the caller has a
  * different remedy for (design.md section 7.2).
  */
@@ -188,11 +188,17 @@ typedef enum {
   GCHRON_DIAG_INPUT_TOO_LONG,          ///< Past GCHRON_Limits::max_parse_length.
   GCHRON_DIAG_BUFFER_TOO_SMALL,        ///< An output buffer could not hold it.
 
-
   /* ISO 8601 intervals. */
   GCHRON_DIAG_INTERVAL_SEPARATOR,      ///< An interval needs exactly one `/`.
   GCHRON_DIAG_INTERVAL_REPEAT_COUNT,   ///< The `Rn` count does not fit.
   GCHRON_DIAG_INTERVAL_END_BEFORE_START,///< The end resolves before the start.
+
+  /* Writing through a pattern (format.h). */
+  GCHRON_DIAG_NAME_MISSING,            ///< The provider has no name a letter needs.
+  GCHRON_DIAG_NAME_UNUSABLE,           ///< It gave one too long or ill-formed.
+  GCHRON_DIAG_FIELD_UNAVAILABLE,       ///< The value has no such field, such as a zone.
+  GCHRON_DIAG_DIGIT_SET,               ///< A digit set that is not ten characters.
+  GCHRON_DIAG_PATTERN_ENCODING,        ///< The pattern is not well-formed Unicode.
 
   GCHRON_DIAG_COUNT
 } GCHRON_Diag;

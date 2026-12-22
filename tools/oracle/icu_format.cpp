@@ -31,6 +31,7 @@
  */
 
 #include <unicode/calendar.h>
+#include <unicode/gregocal.h>
 #include <unicode/uvernum.h>
 #include <unicode/locid.h>
 #include <unicode/smpdtfmt.h>
@@ -40,6 +41,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <string>
 
 int main(int argc, char ** argv) {
@@ -83,6 +85,19 @@ int main(int argc, char ** argv) {
           millis);
       continue;
     }
+
+    // ICU's Gregorian calendar becomes the Julian one before October 1582.
+    // This library's does not, and neither does ECMAScript's, so ICU is told
+    // to carry the Gregorian rules all the way back. The change date is the
+    // earliest it can be given.
+    std::unique_ptr<icu::GregorianCalendar> calendar(
+        new icu::GregorianCalendar(icu::Locale::getRoot(), status));
+    calendar->setGregorianChange(-8.64e15, status);
+    if (U_FAILURE(status)) {
+      std::fprintf(stderr, "icu_format: no proleptic calendar\n");
+      return 2;
+    }
+    format.adoptCalendar(calendar.release());
 
     icu::TimeZone * tz = icu::TimeZone::createTimeZone(
         icu::UnicodeString::fromUTF8(icu::StringPiece(zone)));

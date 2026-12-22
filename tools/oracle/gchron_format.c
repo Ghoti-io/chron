@@ -15,81 +15,38 @@
 #include <stdlib.h>
 #include <string.h>
 
-/*
- * CLDR's own root locale, as a GCHRON_Names.
+#include <ghoti.io/cutil/utf.h>
+
+#include "root_names.h"
+
+/**
+ * Whether the UTF-16 one-shot writes the same text as the UTF-8 formatter.
  *
- * The differential exists to measure the *formatter*, not the name tables, so
- * the names have to be held equal on both sides. ICU's root locale has no
- * real month or day names - it falls back to "M06" and to abbreviated
- * weekdays at every width - and its week rules are CLDR's defaults, which are
- * Monday-first with one day in the first week rather than ISO 8601's four.
- * gchron_names_english() ships the ISO rules because GCHRON_NAMED_ISO_WEEK
- * has to produce an ISO week date; this provider is what root actually says,
- * and using it here is the provider seam of design.md section 8.5 doing
- * exactly the job it exists for.
+ * Every row is asked both ways, so the comparison with ICU covers both.
  */
-static const char * root_month(const GCHRON_Names * self, int month,
-    GCHRON_NameWidth width) {
-  static char buffer[8];
-  (void)self;
-  if (month < 1 || month > 12) {
-    return NULL;
-  }
-  if (width == GCHRON_NAME_NARROW) {
-    snprintf(buffer, sizeof(buffer), "%d", month);
-  }
-  else {
-    snprintf(buffer, sizeof(buffer), "M%02d", month);
-  }
-  return buffer;
-}
+static bool utf16_agrees(const char * pattern, const GCHRON_Instant * instant,
+    const GCHRON_Zone * zone, const GCHRON_FormatContext * context,
+    const char * text) {
+  uint16_t wide[GCHRON_PATTERN_UNITS_MAX];
+  uint16_t units[512];
+  char back[2048];
+  GCHRON_FormatOutput out;
+  size_t length = 0;
 
-static const char * root_weekday(const GCHRON_Names * self, int weekday,
-    GCHRON_NameWidth width) {
-  /* Root has abbreviated and narrow weekday names but no wide ones, so the
-   * wide width falls back to the abbreviated. The narrow ones are not
-   * unique - Tuesday and Thursday are both "T" - which is why no parser
-   * anywhere accepts them. */
-  static const char * const ABBREVIATED[8] = {
-    NULL, "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"
-  };
-  static const char * const NARROW[8] = {
-    NULL, "M", "T", "W", "T", "F", "S", "S"
-  };
-  (void)self;
-  if (weekday < 1 || weekday > 7) {
-    return NULL;
+  memset(&out, 0, sizeof(out));
+  out.units = units;
+  out.unit_capacity = sizeof(units) / sizeof(units[0]);
+  if (gcu_utf8_to_utf16_n(pattern, strlen(pattern), wide,
+          sizeof(wide) / sizeof(wide[0]), GCU_UTF_REFUSE, &length, NULL)
+          != GCU_UTF_OK
+      || gchron_format_pattern_utf16(wide, length, instant, zone, context,
+             &out, NULL) != GCHRON_OK
+      || gcu_utf16_to_utf8_n(units, out.unit_count, back, sizeof(back),
+             GCU_UTF_REFUSE, &length, NULL) != GCU_UTF_OK) {
+    return false;
   }
-  /* Root has no short width either, so it falls back to abbreviated - which
-   * is what makes `EEEEEE` print "Mon" and not "Mo". */
-  return (width == GCHRON_NAME_NARROW) ? NARROW[weekday]
-                                       : ABBREVIATED[weekday];
+  return length == strlen(text) && memcmp(back, text, length) == 0;
 }
-
-static const char * root_era(const GCHRON_Names * self, int era,
-    GCHRON_NameWidth width) {
-  (void)self;
-  (void)width;
-  return (era == 1) ? "CE" : ((era == 0) ? "BCE" : NULL);
-}
-
-static const char * root_day_period(const GCHRON_Names * self, int period,
-    GCHRON_NameWidth width) {
-  (void)self;
-  (void)width;
-  return (period == 0) ? "AM" : ((period == 1) ? "PM" : NULL);
-}
-
-/*
- * Sunday-first, one day in the first week. Not CLDR's "001" default, which is
- * Monday-first with four: ICU resolves an empty root locale through likely
- * subtags to `en_Latn_US` and takes its week data from the United States. The
- * numbers here are what ICU actually uses, which is what a differential needs
- * - discovered by watching `e` report 2 for a Monday and working backwards.
- */
-static const GCHRON_Names ROOT_NAMES = {
-  "root", root_month, root_weekday, root_era, root_day_period, 7, 1, NULL
-};
 
 int main(void) {
   GCHRON_ZoneDb * db = NULL;
@@ -146,7 +103,9 @@ int main(void) {
       gchron_format_destroy(format);
       continue;
     }
-    printf("%s\t%s\t%.0f\t%s\n", line, first + 1, millis, out);
+    printf("%s\t%s\t%.0f\t%s%s\n", line, first + 1, millis, out,
+        utf16_agrees(line, &instant, zone, &context, out)
+            ? "" : " (UTF-16 differs)");
     gchron_format_destroy(format);
   }
 

@@ -751,21 +751,35 @@ Two pattern languages, one compiled representation. `gchron_format_compile()`
 turns either into a list of items, so `strftime`'s `%Y` and LDML's `uuuu` are
 the same item and are emitted by the same code.
 
-LDML is checked against ICU's `SimpleDateFormat` - 89 patterns across 7 zones
-and 6 instants - and agrees on all 3,639 comparisons with three stated
-exceptions: `z`, `zz` and `zzz` print the tzdb abbreviation (`EDT`) where
-CLDR's root locale, having no zone names, writes `GMT-4`. A names provider
-carrying CLDR data would print what CLDR says; §8.5 is where that plugs in.
+LDML is checked against ICU's `SimpleDateFormat` in the root locale: every
+letter at every count that changes its meaning, 135 patterns across 7 zones and
+11 instants, in UTF-8 and UTF-16. All 10,395 comparisons agree, given the same
+names; design.md section 8.5 is where names come from. With the built-in English
+names `z` prints the tzdb abbreviation (`EDT`) where CLDR's root locale, having
+no zone names, writes `GMT-4`.
+
+Letters that TR35 has and this library refuses: `l`, which ICU accepts and
+writes nothing for, and `j`, `J` and `C`, which are for choosing a pattern and
+not for formatting with one.
+
 `strftime` is checked against glibc's under the C locale.
 
-Two things about patterns are worth stating because they surprise callers:
+Some things about patterns are worth stating because they surprise callers:
 
 - **A pattern is text and a length, like everything else here.** It may
   contain a NUL, which becomes a literal NUL in the output - so the length
   the writer reports is the authority, and `strlen` on the result is not.
 - **`gchron_format_max_length()` is a promise.** A buffer of exactly the
   size it declares is always enough for any value, and the test sweeps every
-  letter at every count to say so.
+  letter at every count to say so. It is made for the built-in names and ASCII
+  digits; with others, ask the formatter for the length.
+- **`y` has no sign and no era.** It is the year of the era, so 1 BCE is `1`,
+  the same as 1 CE, unless the pattern also has `G`. `u` is the signed year.
+- **`g` is a Julian Day number that turns at local midnight**, 2461307 on
+  2026-09-23. TR35 calls it "modified", but it is not astronomy's Modified
+  Julian Day, which is 2,400,000.5 less.
+- **`b` writes noon only when the time is exactly noon** as far as the pattern
+  shows it, and only if the provider has the word.
 
 ---
 

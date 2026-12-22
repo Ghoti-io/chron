@@ -66,12 +66,15 @@ extern "C" {
 /** Forward declaration, so the vtable can name its own type. */
 typedef struct GCHRON_Names GCHRON_Names;
 
+/** The longest name a provider may answer with, in UTF-16 code units. */
+#define GCHRON_NAME_MAX ((size_t)256)
+
 /**
  * @brief How long a name a caller is asking for.
  *
  * TR35's four widths. A provider that has no name at a given width should
- * fall back to the abbreviated one rather than return NULL - CLDR's own root
- * locale has no wide or short weekday names and does exactly that.
+ * fall back to the abbreviated one rather than answer with nothing - CLDR's
+ * own root locale has no wide or short weekday names and does exactly that.
  */
 typedef enum {
   GCHRON_NAME_WIDE = 0,       ///< `January`, `Monday`. LDML `MMMM`, `EEEE`.
@@ -80,56 +83,142 @@ typedef enum {
   GCHRON_NAME_SHORT           ///< `Mo`, `Tu`. LDML `EEEEEE`; weekdays only.
 } GCHRON_NameWidth;
 
+/** @brief Where a name will stand, which some languages inflect it for. */
+typedef enum {
+  GCHRON_NAME_FORMAT = 0,     ///< Inside a date: `M`, `E`, `Q`, `a`.
+  GCHRON_NAME_STANDALONE,     ///< By itself, as a heading: `L`, `c`, `q`.
+  GCHRON_NAME_NUMERIC         ///< Beside a number; only for a month pattern.
+} GCHRON_NameContext;
+
+/** @brief What a name names, and so what GCHRON_NameQuery::index counts. */
+typedef enum {
+  /** An era, numbered by the calendar. 0 is BCE and 1 is CE. */
+  GCHRON_NAME_FIELD_ERA = 0,
+  /** A year of the sexagenary cycle, 1..60. */
+  GCHRON_NAME_FIELD_CYCLIC_YEAR,
+  /** A quarter, 1..4. */
+  GCHRON_NAME_FIELD_QUARTER,
+  /** A month, 1..12, or further for a calendar with more. */
+  GCHRON_NAME_FIELD_MONTH,
+  /**
+   * What a leap month does to the month's name or number: a pattern holding
+   * `{0}`. The index is a ::GCHRON_MonthForm. Nothing for a month *after* a
+   * leap month means it is written plainly; nothing for a leap month is a
+   * refusal, since the two months would read the same.
+   */
+  GCHRON_NAME_FIELD_MONTH_PATTERN,
+  /** A day of the week, ISO-numbered: 1 is Monday, 7 is Sunday. */
+  GCHRON_NAME_FIELD_WEEKDAY,
+  /**
+   * 0 is AM and 1 is PM, which every provider has. 2 is midnight and 3 is
+   * noon, asked for by `b` and `B` when the time is exactly that; nothing
+   * means the locale does not use the word, and AM or PM is written.
+   */
+  GCHRON_NAME_FIELD_DAY_PERIOD,
+  /**
+   * The part of the day, for `B`: "in the afternoon". The index is the minute
+   * of the day, 0..1439, because which minutes make up which part is the
+   * locale's. Nothing means it has no such rules, and AM or PM is written.
+   */
+  GCHRON_NAME_FIELD_FLEXIBLE_DAY_PERIOD,
+  /** "Pacific Daylight Time": `z`, `zzzz`. Nothing: the offset is written. */
+  GCHRON_NAME_FIELD_ZONE_SPECIFIC,
+  /** "Pacific Time": `v`, `vvvv`. Nothing: as `VVVV`. */
+  GCHRON_NAME_FIELD_ZONE_GENERIC,
+  /** "Los Angeles Time": `VVVV`. Nothing: the offset is written. */
+  GCHRON_NAME_FIELD_ZONE_LOCATION,
+  /** "Los Angeles": `VVV`. Nothing is a refusal. */
+  GCHRON_NAME_FIELD_ZONE_CITY,
+  /** The zone's CLDR short identifier, "uslax": `V`. Nothing is a refusal. */
+  GCHRON_NAME_FIELD_ZONE_SHORT_ID,
+  /** The localised GMT format, `GMT{0}`. Nothing is a refusal. */
+  GCHRON_NAME_FIELD_GMT_FORMAT,
+  /**
+   * The localised GMT format of a zero offset. Nothing means it is written as
+   * every other offset is, `GMT+0`, which is what ICU does since CLDR 48.
+   */
+  GCHRON_NAME_FIELD_GMT_ZERO,
+  /** CLDR's hourFormat, `+HH:mm;-HH:mm`. Nothing is a refusal. */
+  GCHRON_NAME_FIELD_GMT_HOURS,
+  /** The sign of a negative number. Nothing means `-`. */
+  GCHRON_NAME_FIELD_MINUS_SIGN,
+  /**
+   * The number itself, in a numbering system that is not ten digits: Hebrew
+   * numerals, or the first year of a Japanese era. Asked for only where
+   * GCHRON_FieldDigits says so. The index is the number, never negative, and
+   * nothing means it is written in digits.
+   */
+  GCHRON_NAME_FIELD_NUMERAL,
+  GCHRON_NAME_FIELD_COUNT ///< Closes the enum.
+} GCHRON_NameField;
+
+/** @brief The zone a zone name is wanted for. */
+typedef struct GCHRON_NameZone {
+  const char * id;            ///< As asked for, or NULL for a nameless zone.
+  const char * canonical_id;  ///< What a link resolved to, or NULL.
+  const char * abbreviation;  ///< The database's own, or NULL.
+  int64_t unix_seconds;       ///< When; a zone's names change over time.
+  int32_t offset_sec;         ///< Seconds ahead of UTC then.
+  bool is_dst;                ///< Whether that was daylight-saving time.
+} GCHRON_NameZone;
+
 /**
- * @brief Where month names, day names and era names come from.
+ * @brief One question to a names provider.
+ *
+ * A provider answers the fields it knows and nothing for the rest, so a field
+ * added later is one it already declines.
+ */
+typedef struct GCHRON_NameQuery {
+  GCHRON_NameField field;       ///< What is to be named.
+  GCHRON_NameContext context;   ///< Where the name will stand.
+  GCHRON_NameWidth width;       ///< How long it may be.
+  int32_t index;                ///< Which one; see ::GCHRON_NameField.
+  bool leap_year;               ///< The date's year is a leap year.
+  const GCHRON_Calendar * calendar; ///< Whose months and eras. Never NULL.
+  const GCHRON_NameZone * zone; ///< Which zone, and when. Never NULL.
+} GCHRON_NameQuery;
+
+/** @brief A name: UTF-16 code units, counted and not terminated. */
+typedef struct GCHRON_NameText {
+  const uint16_t * units; ///< Well-formed UTF-16.
+  size_t length;          ///< Code units, at most ::GCHRON_NAME_MAX.
+} GCHRON_NameText;
+
+/**
+ * @brief Where every word in a formatted date comes from.
  *
  * The library ships one, gchron_names_english(), which is the root/C-locale
  * table and is what every named format uses. **It never reads `LC_TIME` or
- * any other locale setting** - `text` learned in `src/text_number.c` what a
- * locale does to `printf`, and a time library's exposure is a hundred times
- * wider (design.md section 8.5).
+ * any other locale setting** - a time library's exposure to one is far wider
+ * than `printf`'s (design.md section 8.5).
  *
- * An application that has CLDR - because it linked ICU for other reasons, as
- * `ctang` has - supplies a provider backed by it through this seam. The
- * library defines the interface and ships the minimum; the dependency
- * decision stays with the application.
+ * An application that has CLDR supplies a provider backed by it. The library
+ * defines the interface and ships the minimum; the dependency decision stays
+ * with the application.
  */
 struct GCHRON_Names {
   /** An identifier for the locale this provider speaks, e.g. `"root"`. */
   const char * id;
 
   /**
-   * The name of a month.
+   * Answer one question.
    *
-   * @param month 1..12, or further for a calendar with more.
-   * @return A borrowed string, or NULL when this provider has none.
-   */
-  const char * (*month)(const GCHRON_Names * self, int month,
-      GCHRON_NameWidth width);
-
-  /**
-   * The name of a day of the week, ISO-numbered: 1 is Monday, 7 is Sunday.
+   * Called a bounded number of times for each field written. It must not
+   * call back into the format in progress, and must be safe to call from
+   * every thread that shares the provider.
    *
-   * @return A borrowed string, or NULL.
+   * @param self This provider.
+   * @param query What is wanted.
+   * @param scratch ::GCHRON_NAME_MAX code units the provider may compose an
+   *   answer in, so that it needs neither an allocation nor a static buffer.
+   * @param out Receives the name: @p scratch, or storage that outlives the
+   *   formatting call.
+   * @return `true` with @p out set, or `false` for no such name. A name that
+   *   is too long or is not well-formed UTF-16 fails the call with
+   *   ::GCHRON_DIAG_NAME_UNUSABLE.
    */
-  const char * (*weekday)(const GCHRON_Names * self, int weekday,
-      GCHRON_NameWidth width);
-
-  /**
-   * The name of an era: 0 is BCE, 1 is CE.
-   *
-   * @return A borrowed string, or NULL.
-   */
-  const char * (*era)(const GCHRON_Names * self, int era,
-      GCHRON_NameWidth width);
-
-  /**
-   * The name of a day period: 0 is AM, 1 is PM.
-   *
-   * @return A borrowed string, or NULL.
-   */
-  const char * (*day_period)(const GCHRON_Names * self, int period,
-      GCHRON_NameWidth width);
+  bool (*name)(const GCHRON_Names * self, const GCHRON_NameQuery * query,
+      uint16_t * scratch, GCHRON_NameText * out);
 
   /** Which day the week starts on, ISO-numbered. 1 for the root locale. */
   int first_day_of_week;
@@ -138,7 +227,7 @@ struct GCHRON_Names {
   int minimum_days_in_first_week;
 
   /** Whatever the implementation needs. Ignored by this library. */
-  void * ctx;
+  const void * ctx;
 };
 
 /**
@@ -223,7 +312,9 @@ GCHRON_API void gchron_format_destroy(GCHRON_Format * format);
  * @brief The longest output this format can produce, the NUL included.
  *
  * design.md section 8.6: there is no allocating variant, so a caller needs a
- * bound. This is an upper bound and not a promise of exactness.
+ * bound. This is an upper bound and not a promise of exactness. It is for
+ * gchron_names_english() and ASCII digits; with a provider or digits of your
+ * own, ask the formatter for the length with an empty buffer.
  *
  * @param format A compiled format.
  * @param out Receives the bound on success; untouched on failure.
@@ -296,6 +387,21 @@ GCHRON_API const GCHRON_Format * gchron_format_named(
  * Applying a format
  *--------------------------------------------------------------------------*/
 
+/** The most entries GCHRON_FormatContext::field_digits may have. */
+#define GCHRON_FIELD_DIGITS_MAX ((size_t)32)
+
+/**
+ * @brief A numbering system for one pattern letter.
+ *
+ * CLDR gives some patterns one: `d` in Chinese numerals beside a year in
+ * ASCII digits, or `y` as Japan writes the first year of an era.
+ */
+typedef struct GCHRON_FieldDigits {
+  char letter;             ///< The LDML letter, such as `y`.
+  /** Ten code points, or NULL to ask for ::GCHRON_NAME_FIELD_NUMERAL. */
+  const uint32_t * digits;
+} GCHRON_FieldDigits;
+
 /**
  * @brief Everything a format might need beyond the value itself.
  *
@@ -313,8 +419,10 @@ typedef struct GCHRON_FormatContext {
   /**
    * The zone, for the pattern letters that name one.
    *
-   * NULL when there is none, and then `VV`, `z` and `v` report
-   * GCHRON_ERR_UNSUPPORTED rather than inventing a name.
+   * NULL when there is none, and then the letters that name a zone report
+   * GCHRON_ERR_UNSUPPORTED rather than inventing a name. With a zone, a name
+   * the provider does not have is written as the localised GMT offset, by
+   * TR35's fallbacks; `V` and `VVV` have none, and are refused.
    */
   const GCHRON_Zone * zone;
 
@@ -324,11 +432,27 @@ typedef struct GCHRON_FormatContext {
   /** Whether the offset is RFC 3339 section 4.3's *unknown*. */
   bool offset_unknown;
 
-  /** What the zone called this moment, e.g. `"EST"`. May be NULL. */
+  /**
+   * What the zone called this moment, e.g. `"EST"`. May be NULL. With no zone
+   * and a zero offset, an instant's `"UTC"` is that zone, by that identifier.
+   */
   const char * abbreviation;
 
   /** Whether the zone considered this daylight-saving time. */
   bool is_dst;
+
+  /**
+   * The ten digits to write numbers in, zero first, as code points. NULL
+   * means ASCII. The ISO 8601 and RFC 822 offsets (`X`, `x`, `Z`) are ASCII
+   * whatever this says; they are machine formats.
+   */
+  const uint32_t * digits;
+
+  /** Letters whose numbers are written otherwise. May be NULL. */
+  const GCHRON_FieldDigits * field_digits;
+
+  /** Entries at @ref field_digits, at most ::GCHRON_FIELD_DIGITS_MAX. */
+  size_t field_digit_count;
 } GCHRON_FormatContext;
 
 /**
@@ -411,6 +535,164 @@ GCHRON_API GCHRON_Result gchron_format_zoned(const GCHRON_Format * format,
     char * buf, size_t buf_len, size_t * out_len);
 
 /*--------------------------------------------------------------------------*
+ * UTF-16, and the parts of the output
+ *--------------------------------------------------------------------------*/
+
+/**
+ * @brief What a stretch of formatted output is.
+ *
+ * The names in quotation marks are ECMA-402's, section 11.5. The rest are
+ * fields its options cannot ask for.
+ */
+typedef enum {
+  GCHRON_PART_LITERAL = 0,       ///< "literal": the pattern's own text.
+  GCHRON_PART_ERA,               ///< "era".
+  GCHRON_PART_YEAR,              ///< "year".
+  GCHRON_PART_YEAR_NAME,         ///< "yearName".
+  GCHRON_PART_RELATED_YEAR,      ///< "relatedYear".
+  GCHRON_PART_MONTH,             ///< "month".
+  GCHRON_PART_WEEKDAY,           ///< "weekday".
+  GCHRON_PART_DAY,               ///< "day".
+  GCHRON_PART_DAY_PERIOD,        ///< "dayPeriod".
+  GCHRON_PART_HOUR,              ///< "hour".
+  GCHRON_PART_MINUTE,            ///< "minute".
+  GCHRON_PART_SECOND,            ///< "second".
+  GCHRON_PART_FRACTIONAL_SECOND, ///< "fractionalSecond".
+  GCHRON_PART_TIME_ZONE_NAME,    ///< "timeZoneName": every zone letter.
+  GCHRON_PART_QUARTER,           ///< `Q`, `q`.
+  GCHRON_PART_WEEK,              ///< `w`, `W`, `F`.
+  GCHRON_PART_WEEK_YEAR,         ///< `Y`.
+  GCHRON_PART_DAY_COUNT,         ///< `D`, `g`.
+  GCHRON_PART_TIME_COUNT,        ///< `A`, and `strftime`'s `%s`.
+  GCHRON_PART_COUNT              ///< Closes the enum.
+} GCHRON_PartType;
+
+/** @brief One part: the code units `[start, start + length)`. */
+typedef struct GCHRON_FormatPart {
+  GCHRON_PartType type; ///< What it is.
+  size_t start;         ///< Its first code unit.
+  size_t length;        ///< How many it has; never 0.
+} GCHRON_FormatPart;
+
+/**
+ * @brief Where the UTF-16 formatters write.
+ *
+ * The caller sets the buffers and their capacities; the call sets the counts.
+ * The parts are in order, none is empty, and together they cover the output.
+ */
+typedef struct GCHRON_FormatOutput {
+  uint16_t * units;          ///< May be NULL when @ref unit_capacity is 0.
+  size_t unit_capacity;      ///< Code units available.
+  GCHRON_FormatPart * parts; ///< NULL when the parts are not wanted.
+  size_t part_capacity;      ///< Parts available; 0 when it is NULL.
+  size_t unit_count;         ///< Code units written, or needed.
+  size_t part_count;         ///< Parts written, or needed.
+} GCHRON_FormatOutput;
+
+/** The longest pattern gchron_format_pattern_utf16() takes, in code units. */
+#define GCHRON_PATTERN_UNITS_MAX ((size_t)256)
+
+/**
+ * @brief Compile an LDML pattern that is in UTF-16.
+ *
+ * As gchron_format_compile(), with offsets and lengths, those in @p err
+ * included, in code units. The result can be used with every formatter here.
+ *
+ * @param pattern The pattern.
+ * @param len Code units of pattern.
+ * @param limits Caps on the pattern. NULL means gchron_limits_default().
+ * @param allocator Allocator. NULL means gchron_allocator_default().
+ * @param out Receives the compiled pattern; untouched on failure.
+ * @param err Receives the failure and its offset. May be NULL.
+ * @return As gchron_format_compile(); GCHRON_ERR_FORMAT also for a lone
+ *   surrogate.
+ */
+GCHRON_API GCHRON_Result gchron_format_compile_utf16(
+    const uint16_t * pattern, size_t len, const GCHRON_Limits * limits,
+    const GCHRON_Allocator * allocator, GCHRON_Format ** out,
+    GCHRON_Error * err);
+
+/**
+ * @brief Format an instant, as read in a zone, into UTF-16 and typed parts.
+ *
+ * The output is counted; no terminator is written. When either buffer is too
+ * small the result is GCHRON_ERR_LIMIT with ::GCHRON_DIAG_BUFFER_TOO_SMALL,
+ * both counts say what is needed, and the buffers' contents are unspecified;
+ * so empty buffers ask for the sizes. On any other failure both counts are 0.
+ *
+ * **Bounded, and allocates nothing.** The work is proportional to the
+ * pattern: each item writes at most three names of ::GCHRON_NAME_MAX units
+ * and asks the provider at most five questions, and the zone is asked once,
+ * which is a binary search of its transitions. The stack used is under 4 KiB,
+ * the provider's own aside.
+ *
+ * @param format A compiled format.
+ * @param instant Any instant whose local date is in range, which every
+ *   ECMAScript time value is.
+ * @param zone The zone to read it in. NULL is UTC.
+ * @param context Names, calendar and digits; the zone fields are filled in
+ *   from @p zone. NULL means the defaults.
+ * @param out The buffers.
+ * @param err Receives the failure and the offset into the pattern of the
+ *   letter that caused it. May be NULL.
+ * @return GCHRON_OK; GCHRON_ERR_LIMIT; GCHRON_ERR_UNSUPPORTED when a letter
+ *   needs a name the provider does not have (::GCHRON_DIAG_NAME_MISSING) or
+ *   something the value does not carry (::GCHRON_DIAG_FIELD_UNAVAILABLE);
+ *   GCHRON_ERR_RANGE; GCHRON_ERR_INVALID.
+ */
+GCHRON_API GCHRON_Result gchron_format_instant_utf16(
+    const GCHRON_Format * format, const GCHRON_Instant * instant,
+    const GCHRON_Zone * zone, const GCHRON_FormatContext * context,
+    GCHRON_FormatOutput * out, GCHRON_Error * err);
+
+/**
+ * @brief Format a civil date-time into UTF-16 and typed parts.
+ *
+ * As gchron_format_instant_utf16(), for a value that is in no zone. The zone
+ * letters use what @p context carries, as gchron_format_datetime() does.
+ *
+ * @param format A compiled format.
+ * @param dt A valid civil date-time, in the context's calendar.
+ * @param context Names, calendar, digits and zone. NULL means the defaults.
+ * @param out The buffers.
+ * @param err Receives the failure. May be NULL.
+ * @return As gchron_format_instant_utf16().
+ */
+GCHRON_API GCHRON_Result gchron_format_datetime_utf16(
+    const GCHRON_Format * format, const GCHRON_DateTime * dt,
+    const GCHRON_FormatContext * context, GCHRON_FormatOutput * out,
+    GCHRON_Error * err);
+
+/**
+ * @brief Format an instant through a pattern that is not compiled first.
+ *
+ * What gchron_format_compile_utf16() and gchron_format_instant_utf16() do
+ * together, for a caller that holds a pattern and no place to keep a compiled
+ * one. **It allocates nothing**, so it cannot fail for want of memory; the
+ * pattern is limited to ::GCHRON_PATTERN_UNITS_MAX code units instead, and
+ * the stack used is under 12 KiB. Bounded as gchron_format_instant_utf16()
+ * is.
+ *
+ * With a locale's names, its digits, and the pattern its data gives for a set
+ * of fields, this is ECMA-402's FormatDateTimePattern (section 11.5.6).
+ *
+ * @param pattern An LDML pattern.
+ * @param len Code units of pattern.
+ * @param instant The instant.
+ * @param zone The zone to read it in. NULL is UTC.
+ * @param context Names, calendar and digits. NULL means the defaults.
+ * @param out The buffers; see gchron_format_instant_utf16().
+ * @param err Receives the failure and its offset into @p pattern, in code
+ *   units. May be NULL.
+ * @return As the two functions. GCHRON_ERR_LIMIT for a pattern that is too
+ *   long is ::GCHRON_DIAG_INPUT_TOO_LONG, with both counts 0.
+ */
+GCHRON_API GCHRON_Result gchron_format_pattern_utf16(
+    const uint16_t * pattern, size_t len, const GCHRON_Instant * instant,
+    const GCHRON_Zone * zone, const GCHRON_FormatContext * context,
+    GCHRON_FormatOutput * out, GCHRON_Error * err);
+
+/*--------------------------------------------------------------------------*
  * Reading text back through a pattern
  *--------------------------------------------------------------------------*/
 
@@ -489,7 +771,7 @@ typedef struct GCHRON_ParsedFields {
   int32_t day_of_year;        ///< 1..366.
   int32_t weekday;            ///< ISO: 1 Monday .. 7 Sunday.
   int32_t weekday_in_month;   ///< `F`: the nth such weekday of the month.
-  int64_t modified_julian;    ///< `g`.
+  int64_t modified_julian;    ///< `g`: a Julian Day number, from local midnight.
   int32_t day_period;         ///< 0 AM, 1 PM.
   int32_t hour;               ///< As written; see @ref hour_cycle.
   GCHRON_HourCycle hour_cycle;///< Which cycle @ref hour is in.
@@ -569,19 +851,15 @@ typedef struct GCHRON_PatternContext {
  * string reads GCHRON_ParsedFields::consumed from a pattern that ends where
  * the value does.
  *
- * The zone-name letters cannot be read back: `z`, `zzzz` and `v` name a zone
- * loosely - `EST` is three different zones in two hemispheres - and choosing
- * between the candidates needs CLDR, which §14 declines to ship. A format
- * containing one is refused here with ::GCHRON_DIAG_PATTERN_NOT_INVERTIBLE
- * rather than guessing.
+ * The zone-name letters cannot be read back: `z`, `v` and every `V` but `VV`
+ * name a zone loosely - `EST` is three different zones in two hemispheres -
+ * and choosing between the candidates needs CLDR, which §14 declines to ship.
+ * Nor can `b` and `B`, whose words overlap, or `r` and `U`, which do not say
+ * which year they mean. A format containing one is refused here with
+ * ::GCHRON_DIAG_PATTERN_NOT_INVERTIBLE rather than guessing.
  *
- * **Everything else inverts, `O`, `OOOO` and `ZZZZ` included.** TR35 calls the
- * localised GMT format a localised *name*, which is why those three were once
- * refused with the zone letters - but in the root locale it is the literal
- * `GMT` and a numeric offset, and root is the only locale the *writer* has:
- * ::GCHRON_Names carries hooks for months, weekdays, eras, day periods and the
- * week rules, and none for `gmtFormat` or `gmtZeroFormat`. `VV` inverts exactly
- * as well.
+ * Everything else inverts, `VV`, `O`, `OOOO` and `ZZZZ` included, through the
+ * same provider that wrote it. Digits are read as ASCII only.
  *
  * @param format A compiled pattern.
  * @param text The text to read. Not assumed to be NUL-terminated.
@@ -622,8 +900,8 @@ GCHRON_API GCHRON_Result gchron_format_is_invertible(
  * @brief Resolve parsed fields into a date.
  *
  * Accepts any of the four ways a date can be written - year with month and
- * day, year with day-of-year, week-year with week and weekday, or a modified
- * Julian day - and reports ::GCHRON_DIAG_PATTERN_FIELD_MISSING naming what it
+ * day, year with day-of-year, week-year with week and weekday, or a Julian
+ * Day number - and reports ::GCHRON_DIAG_PATTERN_FIELD_MISSING naming what it
  * wanted when none of them is complete.
  *
  * **Redundant fields are checked rather than ignored.** A pattern carrying

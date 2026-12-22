@@ -30,14 +30,19 @@ PATTERNS = [
     "G", "GG", "GGG", "GGGG", "GGGGG",
     "y", "yy", "yyy", "yyyy", "yyyyy",
     "u", "uu", "uuuu",
+    "U", "UU", "UUUU", "r", "rr", "rrrr",
     "Y", "YY", "YYYY",
-    "Q", "QQ",
+    "Q", "QQ", "QQQ", "QQQQ", "QQQQQ",
+    "q", "qq", "qqq", "qqqq", "qqqqq",
     "M", "MM", "MMM", "MMMM", "MMMMM",
-    "L", "LL", "LLL", "LLLL",
+    "L", "LL", "LLL", "LLLL", "LLLLL",
     "w", "ww", "W",
-    "d", "dd", "D", "DD", "DDD", "F",
+    "d", "dd", "D", "DD", "DDD", "F", "g", "ggggggg",
     "E", "EE", "EEE", "EEEE", "EEEEE", "EEEEEE",
-    "a",
+    "e", "ee", "eee", "eeee", "eeeee", "eeeeee",
+    "c", "ccc", "cccc", "ccccc", "cccccc",
+    "a", "aaaa", "aaaaa", "b", "bbbb", "bbbbb", "B", "BBBB", "BBBBB",
+    "h b", "h:mm b", "h:mm:ss B",
     "h", "hh", "H", "HH", "K", "KK", "k", "kk",
     "m", "mm", "s", "ss",
     "S", "SS", "SSS", "SSSSSS", "SSSSSSSSS",
@@ -46,8 +51,9 @@ PATTERNS = [
     "x", "xx", "xxx", "xxxx", "xxxxx",
     "Z", "ZZ", "ZZZ", "ZZZZ", "ZZZZZ",
     "O", "OOOO",
-    "VV",
-    "z", "zz", "zzz",
+    "V", "VV", "VVV", "VVVV",
+    "v", "vvvv",
+    "z", "zz", "zzz", "zzzz",
     # Compound patterns of the shape somebody actually writes.
     "uuuu-MM-dd'T'HH:mm:ssXXX",
     "uuuu-MM-dd HH:mm:ss.SSS",
@@ -64,16 +70,6 @@ PATTERNS = [
 # divergence which quietly disappears - or a new one which quietly appears -
 # is visible either way.
 KNOWN_DIVERGENCES = {
-    "z": "chron prints the tzdb's own abbreviation (EST, EDT); CLDR root has "
-         "no zone names and falls back to localised GMT. The abbreviation is "
-         "what a log line wants and what strftime %Z gives. 36 cases rather "
-         "than the 33 this said under ICU 76.1, and the three added are "
-         "Europe/Dublin in winter: chron writes GMT because that is the tzdb's "
-         "abbreviation there, and the localised GMT that ICU falls back to "
-         "spells a zero offset GMT+0 since CLDR 48. Same divergence, one more "
-         "zone reaching it.",
-    "zz": "as z.",
-    "zzz": "as z.",
 }
 
 # Divergences that a letter cannot name, because they depend on the value
@@ -115,6 +111,11 @@ MILLIS = [
     1793514600000,   # 2026-11-01T06:30:00Z, inside a US fall back
     -2208988800000,  # 1900-01-01T00:00:00Z
     1000000000123,   # a millisecond that is not zero
+    1767268800000,   # 2026-01-01T12:00:00Z, noon in UTC, a year's first week
+    -62135596800000, # 0001-01-01T00:00:00Z, and 1 BCE west of Greenwich
+    -90000000000000, # 883 BCE
+    -65322890640000, # 101 BCE, whose week year is -100
+    253402300800000, # 10000-01-01T00:00:00Z
 ]
 
 

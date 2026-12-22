@@ -64,6 +64,30 @@ extern "C" {
 /** Forward declaration, so the vtable can name its own type. */
 typedef struct GCHRON_Calendar GCHRON_Calendar;
 
+/** @brief What leap months do to the month a date is in. */
+typedef enum {
+  GCHRON_MONTH_PLAIN = 0,  ///< An ordinary month.
+  GCHRON_MONTH_LEAP,       ///< A leap month, sharing the number before it.
+  GCHRON_MONTH_AFTER_LEAP, ///< The ordinary month after one, where that shows.
+  GCHRON_MONTH_COMBINED    ///< A leap month merged with the one it repeats.
+} GCHRON_MonthForm;
+
+/**
+ * @brief What a formatter needs to know of a date besides its three numbers.
+ *
+ * TR35's calendar fields: `G`, `y`, `r`, `U` and `M`.
+ */
+typedef struct GCHRON_CalendarFields {
+  int32_t era;           ///< Which era, numbered as CLDR numbers them.
+  int64_t era_year;      ///< The year of that era.
+  bool has_related_year; ///< Whether @ref related_year is known.
+  int64_t related_year;  ///< The Gregorian year in which this year begins.
+  int32_t cyclic_year;   ///< 1..60, or 0 for a calendar that names no years.
+  int32_t month;         ///< The month's number, as it is written.
+  GCHRON_MonthForm month_form; ///< Whether that number is a leap month's.
+  bool leap_year;        ///< Whether the year has a leap month or day.
+} GCHRON_CalendarFields;
+
 /**
  * @brief A way of labelling the days.
  *
@@ -126,6 +150,17 @@ struct GCHRON_Calendar {
 
   /** Whatever the implementation needs. Ignored by this library. */
   void * ctx;
+
+  /**
+   * What a date is called, where a year, a month and a day do not say it.
+   *
+   * NULL for a calendar with two eras divided at year 1, no named years and
+   * no leap months, which every calendar this library builds is.
+   *
+   * @return GCHRON_OK, or GCHRON_ERR_RANGE.
+   */
+  GCHRON_Result (*fields)(const GCHRON_Calendar * self,
+      const GCHRON_Date * date, GCHRON_CalendarFields * out);
 };
 
 /*--------------------------------------------------------------------------*
@@ -424,6 +459,21 @@ GCHRON_API GCHRON_Result gchron_calendar_day_of_week(
  */
 GCHRON_API GCHRON_Result gchron_calendar_day_of_year(
     const GCHRON_Calendar * calendar, const GCHRON_Date * date, int * out);
+
+/**
+ * @brief The era, the named year and the month form of a date.
+ *
+ * What GCHRON_Calendar::fields answers, or, for a calendar without one, era 1
+ * from year 1 on and era 0 before it, counted backwards.
+ *
+ * @param calendar The calendar. NULL means Gregorian.
+ * @param date A valid date in that calendar.
+ * @param out Receives the fields on success; untouched on failure.
+ * @return GCHRON_OK, GCHRON_ERR_INVALID or GCHRON_ERR_RANGE.
+ */
+GCHRON_API GCHRON_Result gchron_calendar_fields(
+    const GCHRON_Calendar * calendar, const GCHRON_Date * date,
+    GCHRON_CalendarFields * out);
 
 /**
  * @brief A calendar's identifier.

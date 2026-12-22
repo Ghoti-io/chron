@@ -111,7 +111,7 @@ static const char * const DIAG_STRINGS[GCHRON_DIAG_COUNT] = {
   [GCHRON_DIAG_PATTERN_TRAILING] =
       "the pattern was satisfied before the text ran out",
   [GCHRON_DIAG_PATTERN_NOT_INVERTIBLE] =
-      "this pattern letter names a zone loosely and cannot be read back",
+      "this pattern letter does not name one value and cannot be read back",
   [GCHRON_DIAG_PATTERN_NEEDS_CLOCK] =
       "a two-digit year needs a clock to say which century it is in",
   [GCHRON_DIAG_PATTERN_FIELD_MISSING] =
@@ -135,6 +135,15 @@ static const char * const DIAG_STRINGS[GCHRON_DIAG_COUNT] = {
       "the repetition count is too large to hold",
   [GCHRON_DIAG_INTERVAL_END_BEFORE_START] =
       "the interval ends before it starts",
+  [GCHRON_DIAG_NAME_MISSING] =
+      "the names provider has no name this pattern letter needs",
+  [GCHRON_DIAG_NAME_UNUSABLE] =
+      "the names provider gave a name that is too long or ill-formed",
+  [GCHRON_DIAG_FIELD_UNAVAILABLE] =
+      "the value does not carry what this pattern letter writes",
+  [GCHRON_DIAG_DIGIT_SET] =
+      "a digit set that is not ten characters, or too many of them",
+  [GCHRON_DIAG_PATTERN_ENCODING] = "the pattern is not well-formed Unicode",
 };
 
 static const char * const UNIT_STRINGS[GCHRON_UNIT_COUNT] = {

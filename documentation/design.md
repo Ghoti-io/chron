@@ -428,8 +428,16 @@ typedef struct GCHRON_Calendar {
   int days_in_week;                            /* 7 for every real calendar */
   int64_t week_epoch_day;                      /* an epoch day that is day 1 of a week */
   void * ctx;
+  GCHRON_Result (*fields)(const GCHRON_Calendar *, const GCHRON_Date *,
+      GCHRON_CalendarFields *);                /* may be NULL */
 } GCHRON_Calendar;
 ```
+
+`fields` answers what a formatter needs and the three numbers do not say: the
+era and the year within it, the year of a sixty-year cycle, the Gregorian
+year the calendar's year began in, and whether a month is a leap month. No
+calendar shipped here has any of the last three, so each leaves it NULL and
+gets the two eras either side of year 1.
 
 The calendar does not touch instants, offsets, zones or the time of day. The
 tzdb defines its rules in Gregorian and the library evaluates them in
@@ -847,18 +855,38 @@ warns, through `GCHRON_DIAG_WEEK_YEAR_WITHOUT_WEEK`, on a pattern containing
 
 ### 8.5 Names come from a provider
 
-Month names, day names, `AM`/`PM`, era names, the first day of the week and
-the minimum days in the first week are a **`GCHRON_Names`** vtable. The
-library ships one, `gchron_names_english()`, which is the root/C-locale
+Every word a pattern can write - months, weekdays, quarters, eras, day
+periods, zone names, the localised GMT format, the minus sign - and the week
+rules come from a **`GCHRON_Names`**. It is one callback answering one
+question, a `GCHRON_NameQuery`: which field, to stand alone or in a phrase, how
+wide, and which one. A provider says nothing for what it does not have, so a
+field added later is one that existing providers already decline, and the
+formatter's behaviour for a missing name is written once: TR35's fallback
+where it gives one, and otherwise a refusal naming the letter. It never writes
+a stand-in.
+
+Names are UTF-16, because that is what the programs with locale data hold; the
+UTF-8 formatters transcode. A provider's answer is checked for length and for
+lone surrogates before any of it is written.
+
+The library ships one, `gchron_names_english()`, which is the root/C-locale
 table and is what every named format uses. It never reads `LC_TIME` or any
 other locale setting; `text` learned in `src/text_number.c` what a locale
 does to `printf`, and a time library's exposure is a hundred times wider.
 
-An application that has CLDR - because it linked ICU for other reasons, as
-`ctang` has - supplies a provider backed by it, through the same seam. This
-is the same shape as `text`'s `GTEXT_JSON_Regex_Provider`: the library
-defines the interface and ships the minimum, and the dependency decision
-stays with the application.
+An application that has CLDR supplies a provider backed by it, through the same
+seam. This is the same shape as `text`'s `GTEXT_JSON_Regex_Provider`: the
+library defines the interface and ships the minimum, and the dependency
+decision stays with the application. The `locale` library has one for the root
+locale, and it depends on this library rather than the other way round.
+
+**Digits are the caller's too.** `GCHRON_FormatContext::digits` is a numbering
+system, and `field_digits` overrides it for a letter, as CLDR's patterns can.
+The ISO 8601 and RFC 822 offsets are ASCII regardless, being machine formats.
+
+What a pattern letter means is all here; what no letter can say is not. Choosing
+the pattern for a set of wanted fields, and formatting a range of two dates,
+are the business of whoever holds the locale's patterns.
 
 ### 8.6 Output contract
 
@@ -869,10 +897,21 @@ unspecified. There is no allocating variant; the longest output of any named
 format is bounded and small, and a compiled custom format reports its own
 maximum through `gchron_format_max_length()`.
 
+**UTF-16 output comes with its parts.** `gchron_format_instant_utf16()` writes
+counted code units and, beside them, what each stretch is: a year, a month,
+literal text. They cover the output in order. The same engine writes both
+encodings, so they cannot disagree.
+
+`gchron_format_pattern_utf16()` compiles and formats in one call without
+allocating, for a caller such as an ECMAScript engine that is handed a pattern
+and may not allocate behind its collector's back. The pattern is limited to 256
+code units so that the working storage can be on the stack, and the header
+states how much: `tests/unit/test_format_utf16.cpp` measures it.
+
 ### 8.7 The same pattern, read backwards
 
 A compiled `GCHRON_Format` also **parses**. `gchron_format_parse()` walks the
-same item list `gchron_format_emit()` walks, consuming text where the emitter
+same item list the emitter walks, consuming text where the emitter
 would have produced it.
 
 This exists because `strptime` is POSIX and **is not in the Windows C
@@ -934,42 +973,21 @@ overwrote the first, and the impossible value disappeared into a plausible
 wrong time. A field never records a value it cannot hold.
 
 **Some letters do not invert, and say so.** `z` is the zone abbreviation, and
-`EST` is three different zones in two hemispheres; `v` is worse. Reading them
-requires a locale database and a policy for choosing between the candidates,
-which is ICU's job and §14's non-goal. They return `GCHRON_ERR_UNSUPPORTED` at
-*compile* time when a format is compiled for parsing, so the refusal arrives
-with a pattern offset rather than on the first line of a log file. `VV` - the
-zone identifier - inverts exactly and is supported.
+`EST` is three different zones in two hemispheres; `v`, `V`, `VVV` and `VVVV`
+are worse. Reading them requires a locale database and a policy for choosing
+between the candidates, which is ICU's job and §14's non-goal. `b` and `B` say
+"noon" and "in the afternoon", whose hours are the locale's; `r` and `U` do not
+say which year they mean. They are refused before any text is read, with the
+pattern offset of the letter, and `gchron_format_is_invertible()` asks ahead of
+time. `VV` - the zone identifier - inverts exactly and is supported.
 
-**`O` used to be in that sentence, and it was wrong.** TR35 calls the localised
-GMT format a localised *name*, which is why it sat with `z` and `v` - but in the
-root locale it is the literal `GMT` and a numeric offset, and root is the only
-locale the **writer** has: `GCHRON_Names` has hooks for months, weekdays, eras,
-day periods and the week rules, and none for `gmtFormat` or `gmtZeroFormat`, so
-the emitter writes `GMT` and ASCII digits whatever provider it is handed. So the
-refusal was not a symmetry between a general reader and a general writer; it was
-this library emitting `GMT+0`, `GMT-4` and `GMT+00:09:21` and declining to read
-any of them.
-
-What made that visible was nothing in the repository. `take_offset()` had carried
-a complete, documented reader for all three shapes, reachable from
-no call site, because the scan's offset arm listed three item kinds and computed
-three styles where the emitter has four. `gchron_format_is_invertible()` refused
-the letter; the differential that reads ICU's own bytes had no pattern carrying
-it, so the one gate that could have asked was excused; and the round trip nobody
-ran was the only thing that would have noticed. It turned up by hand while
-triaging an unrelated pin raise.
-
-`O`, `OOOO` and `ZZZZ` now invert. `ZZZZ` is in that list because TR35 makes it
-the long localised GMT format rather than the RFC 822 offset its three shorter
-spellings are - and for one commit it was the opposite error, accepted by
-`gchron_format_is_invertible()` and refused by the scan, a promise that held only
-because `ZZZZ` happened to write a readable `-0000` for an offset marked unknown.
-Two places encoded "what can be read" and disagreed in both directions at once.
-`make check-oracle-ldml-parse` now asks ICU about all three, 684 readings where
-it asked about 576, and `Format.EveryPatternThatSaysItInvertsIsOneTheScanner-
-WillTry` sweeps every letter and count the compiler accepts rather than a list,
-because a list is what both of those errors hid behind.
+`O`, `OOOO` and `ZZZZ` invert as well. TR35 calls the localised GMT format a
+localised *name*, but the provider that spelled it for the writer spells it for
+the reader, so whatever this library writes there it reads. Both take the
+format apart with the same function (`gchron_gmt_shape()`), and
+`Format.EveryPatternThatSaysItInvertsIsOneTheScannerWillTry` sweeps every
+letter and count the compiler accepts, so that "what can be read" cannot be
+written down in two places and disagree.
 
 **A two-digit year needs to know what year it is**, and takes a
 `GCHRON_Clock` to find out, exactly as §8.1's RFC 850 parser does. Without
@@ -1213,7 +1231,7 @@ below is produced by software this library did not write.
 | civil → instant in a gap or overlap | Python `zoneinfo` with `fold=0` / `fold=1`, and `zdump`'s transition rows | as above | yes |
 | RFC 3339, `date`, `time`, `duration` text | JSON-Schema-Test-Suite `tests/draft2020-12/optional/format/{date-time,date,time,duration}.json` | `tools/oracle/jsonschema_format.py` → `tests/data/vectors/parse/`, read by `tests/conformance/test_jsonschema_format.cpp` | fetched by `tools/corpus/fetch.sh` |
 | ISO 8601 and RFC 9557 strings | **V8's Temporal**, which is what test262 exercises and whose string format *is* RFC 9557 - the `[America/New_York]` suffix was standardised for it - so asking V8 is the same authority without a corpus to fetch. `ZonedDateTime.from(s, {offset: "reject", disambiguation: "reject"})` against this library's strict defaults, over a lattice of civil times, fractions, offsets, zones and annotation forms | `tools/oracle/gchron_iso.c` + `temporal_diff.js`, `make check-oracle-temporal`. Two classes are **not compared because V8 is the one that is wrong** - it rejects the critical `!`, and rejects an unknown non-critical annotation that RFC 9557 §3.3 leaves it free to ignore - and the differ counts them so that a newer V8 dropping them to zero would be visible. Raising the pin from Node 22 to 24 did not: V8 13.6 rejects both exactly as 12.4 did. A third class is this library's own decision: §3.3 lets a reader with nothing to reconcile take the first of a duplicated key, which it does, while V8 rejects the string | node 24, Temporal behind `--harmony-temporal`; node 25 is unusable - V8 14.1 accepts the flag and leaves `Temporal` undefined |
-| LDML pattern semantics | **ICU** `icu::SimpleDateFormat` in the root locale, through a small C++ driver built only when `pkg-config icu-i18n` succeeds. ICU is the definition of what a pattern means and is never linked by the library | `tools/oracle/icu_format.cpp` + `gchron_format.c` + `ldml_diff.py`, `make check-oracle-ldml` | ICU 78.3 (CLDR 48), built from source in a pinned image. Zero divergences in the offset letters: CLDR 48 spells a zero offset `GMT+0`/`GMT+00:00` in the localized GMT format where 76.1 wrote CLDR's `gmtZeroFormat`, and **this library followed it** - the raise found the change and section 8.3's rule decided it. `z`, `zz` and `zzz` report 36 cases rather than 33 for the same reason, Europe/Dublin in winter now reaching a divergence it was agreeing with |
+| LDML pattern semantics | **ICU** `icu::SimpleDateFormat` in the root locale, through a small C++ driver built only when `pkg-config icu-i18n` succeeds. ICU is the definition of what a pattern means and is never linked by the library. Every row is asked of the UTF-8 formatter and of the UTF-16 one | `tools/oracle/icu_format.cpp` + `gchron_format.c` + `ldml_diff.py`, `make check-oracle-ldml` | ICU 78.3 (CLDR 48), built from source in a pinned image: every letter and count, 135 patterns in all, across 7 zones and 11 instants from 883 BCE to 10000. 10,395 of 10,395 agree. ICU's calendar is told to be Gregorian throughout, since its default is Julian before 1582, and the names provider is given root's names, since the gate measures the formatter |
 | LDML patterns read backwards (§8.7) | **ICU** again, but as the *writer*: ICU formats an instant, then both sides are handed ICU's own bytes to read | `tools/oracle/ldml_parse_diff.py` + `gchron_scan.c` + `icu_format.cpp`, `make check-oracle-ldml-parse` | ICU 78.3, the same image. 684 of 684, up from 576: `O`, `OOOO` and `ZZZZ` were absent from its corpus while §8.7 refused to read them, and they now read - so ICU's own three shapes for the localized GMT format (`GMT-4`, `GMT+5:45`, `GMT+00:09:21`) are checked rather than excused |
 | ECMAScript Date strings, read and written | **V8, JavaScriptCore and SpiderMonkey**, each a separate date parser. The edition's format is compared with V8; every other string accepted must be read the same way by all three, except the exact writer forms the engines misread, which are scored against the fields they name | `tools/oracle/gchron_ecmascript.c` + `ecmascript_diff.py`, `make check-oracle-ecmascript`; the example table by `ecmascript_vectors.py` → `tests/data/vectors/parse/ecmascript_date_parse.vec`, read by `tests/unit/test_ecmascript.cpp` | Node 24, WebKitGTK 2.54.0 and SpiderMonkey 158.0.1, in pinned images |
 | `strftime` | the C library's own `strftime` in the C locale: every specifier at twelve chosen moments, then every day of eighty years - about 1.3 million comparisons. The one class they disagree on is asserted as a deviation rather than skipped (§8.8) | `tests/conformance/test_strftime.cpp` - in process, because the oracle is a libc function | yes, in `make test` |
@@ -1300,7 +1318,8 @@ src/civil/      civil.c gregory.c hybrid.c tabular.c week.c calendar.c
 src/instant/    instant.c duration.c duration_math.c offset.c interval.c
 src/parse/      options.c rfc3339.c write_rfc3339.c duration_text.c
                 iso8601_duration.c toml.c yaml.c
-src/format/     compile.c emit.c scan.c named.c names_english.c httpdate.c
+src/format/     compile.c emit.c utf16.c scan.c named.c names.c
+                names_english.c httpdate.c
 src/zone/       tzif.c posixtz.c zonedb.c zone.c zoned.c local.c rfc9557.c
                 tzdata_embedded.c windows_zones.c  (the last two generated;
                 local.c carries the TODO(windows) branches)
@@ -1366,7 +1385,7 @@ the caller on a failing call, and the `CountingAllocator` pattern from
 | `max_transitions` | TZif reader | transition records in one zone |
 | `max_zones` | database | zones loaded and cached |
 | `max_parse_length` | every parser | bytes of input |
-| `max_format_length` | format compiler | bytes of pattern |
+| `max_format_length` | format compiler | bytes of pattern, or UTF-16 code units |
 | `max_format_items` | format compiler | compiled items |
 | `max_leap_records` | leap table | rows |
 
