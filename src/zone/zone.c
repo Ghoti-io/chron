@@ -381,13 +381,13 @@ void gchron_zone_dump(const GCHRON_Zone * zone, FILE * stream) {
 }
 
 GCHRON_Result gchron_zone_id_from_windows(const char * windows_name,
-    const char ** out) {
+    const char * territory, const char ** out) {
   const char * id;
 
   if (windows_name == NULL || out == NULL) {
     return GCHRON_ERR_INVALID;
   }
-  id = gchron_windows_zones_lookup(windows_name);
+  id = gchron_windows_zones_lookup(windows_name, territory);
   if (id == NULL) {
     return GCHRON_ERR_RANGE;
   }
@@ -404,7 +404,8 @@ size_t gchron_zone_windows_mapping_count(void) {
 }
 
 GCHRON_Result gchron_zone_windows_mapping_at(size_t index,
-    const char ** out_windows_name, const char ** out_id) {
+    const char ** out_windows_name, const char ** out_territory,
+    const char ** out_id) {
   const GCHRON_WindowsZone * row = gchron_windows_zones_at(index);
 
   if (row == NULL) {
@@ -412,6 +413,9 @@ GCHRON_Result gchron_zone_windows_mapping_at(size_t index,
   }
   if (out_windows_name != NULL) {
     *out_windows_name = row->windows_name;
+  }
+  if (out_territory != NULL) {
+    *out_territory = row->territory;
   }
   if (out_id != NULL) {
     *out_id = row->iana_id;

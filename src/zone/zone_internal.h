@@ -40,6 +40,10 @@
 extern "C" {
 #endif
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * The longest time-zone abbreviation this library will hold.
  *
@@ -344,47 +348,99 @@ const void * gchron_tzdata_embedded_bytes(const GCHRON_EmbeddedZone * zone);
  * One Windows time-zone name and the IANA identifier it means.
  *
  * Built by tools/tzdata/windows_zones.py from CLDR's windowsZones.xml, which
- * tools/tzdata/fetch-cldr.sh downloads. **The generated file may not exist**:
- * nothing in the build reaches the network, so a machine that has never run
- * the fetch has no table, and the Windows branch of gchron_zonedb_local()
- * reports GCHRON_ERR_UNSUPPORTED. Absent rather than empty - a mapping with
- * no rows would answer every lookup "unknown" and be indistinguishable from
- * one asked about a zone Windows added after it was generated.
+ * tools/tzdata/fetch-cldr.sh downloads, and committed.
  */
 typedef struct GCHRON_WindowsZone {
   const char * windows_name; /**< e.g. "Pacific Standard Time". */
+  const char * territory;    /**< `"001"`, the default, or e.g. `"CA"`. */
   const char * iana_id;      /**< e.g. "America/Los_Angeles". */
 } GCHRON_WindowsZone;
 
 /**
  * The CLDR release the mapping was generated from.
  *
- * @return The version, or NULL when no table was generated.
+ * @return The version.
  */
 const char * gchron_windows_zones_version(void);
 
 /**
- * How many Windows names the mapping holds.
+ * How many rows the mapping holds.
  *
- * @return The count, or 0 when no table was generated.
+ * @return The count.
  */
 size_t gchron_windows_zones_count(void);
 
 /**
  * One row by position.
  *
- * @param index 0 .. gchron_windows_zones_count() - 1, sorted by Windows name.
+ * @param index 0 .. gchron_windows_zones_count() - 1, sorted by Windows name and
+ *   then by territory.
  * @return The row, or NULL when @p index is past the end.
  */
 const GCHRON_WindowsZone * gchron_windows_zones_at(size_t index);
 
 /**
- * The IANA identifier a Windows zone name means.
+ * The IANA identifier a Windows zone name means in a territory.
  *
- * @param windows_name What GetDynamicTimeZoneInformation() reported.
- * @return The identifier, or NULL when the table does not hold that name or
- *   was never generated.
+ * @param windows_name The Windows zone key name.
+ * @param territory An ISO 3166 code such as `"CA"`. One the name has no row for,
+ *   or NULL, gives the name's default.
+ * @return The identifier, or NULL when the table does not hold that name.
  */
-const char * gchron_windows_zones_lookup(const char * windows_name);
+const char * gchron_windows_zones_lookup(const char * windows_name,
+    const char * territory);
+
+/*--------------------------------------------------------------------------*
+ * The zone a Windows machine is set to (src/zone/windows_local.c)
+ *--------------------------------------------------------------------------*/
+
+/** Units in a Windows zone key name, its terminator included. */
+#define GCHRON_WINDOWS_NAME_UNITS 128
+
+/** Units kept of a territory, its terminator included; Windows' limit is 9. */
+#define GCHRON_WINDOWS_TERRITORY_UNITS 16
+
+/**
+ * What Windows says about its time zone, as local.c read it.
+ *
+ * The fields are plain data in Windows' own terms, so that everything done with
+ * them is done, and tested, on every platform.
+ */
+typedef struct GCHRON_WindowsSettings {
+  /** `TimeZoneKeyName`, UTF-16. Not trusted to be terminated. */
+  uint16_t key_name[GCHRON_WINDOWS_NAME_UNITS];
+  /** The user's region, UTF-16; empty when Windows does not say. */
+  uint16_t territory[GCHRON_WINDOWS_TERRITORY_UNITS];
+  /** `Bias` plus `StandardBias`: minutes to add to local standard time to get
+   * UTC, so positive to the west. */
+  int32_t standard_bias_min;
+  /** `DynamicDaylightTimeDisabled`: the user turned daylight time off. */
+  bool daylight_disabled;
+  /** The present, which decides whether a zone still changes its clocks. */
+  GCHRON_Instant now;
+} GCHRON_WindowsSettings;
+
+/**
+ * The zone a machine with these settings is in.
+ *
+ * With daylight time disabled the machine stays on standard time all year. That
+ * is the named zone if the zone no longer changes its clocks and is at that
+ * offset; otherwise it is the `Etc/GMT` zone of the offset, or a fixed-offset
+ * zone with no identifier where the offset is not a whole number of hours the
+ * tzdb has a zone for.
+ *
+ * @param db The database.
+ * @param settings What Windows said.
+ * @param out Receives a borrowed zone on success; untouched on failure.
+ * @param err Receives the detail; may be NULL.
+ * @return What gchron_zonedb_local() documents for Windows.
+ */
+GCHRON_Result gchron_windows_local_zone(GCHRON_ZoneDb * db,
+    const GCHRON_WindowsSettings * settings, const GCHRON_Zone ** out,
+    GCHRON_Error * err);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // GHOTI_IO_GCHRON_SRC_ZONE_ZONE_INTERNAL_H

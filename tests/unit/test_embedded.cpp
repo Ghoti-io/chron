@@ -243,7 +243,7 @@ TEST(WindowsZones, EveryNameItCarriesResolvesInTheEmbeddedDatabase) {
    * ships with base tzdata and lists every one.
    */
   size_t count = gchron_zone_windows_mapping_count();
-  ASSERT_GT(count, 100u) << "the Windows mapping is missing or truncated";
+  ASSERT_GT(count, 400u) << "the Windows mapping is missing or truncated";
   ASSERT_NE(nullptr, gchron_zone_windows_mapping_version());
 
   GCHRON_ZoneDb * db = nullptr;
@@ -252,7 +252,7 @@ TEST(WindowsZones, EveryNameItCarriesResolvesInTheEmbeddedDatabase) {
   // Pacific Standard Time is the row a Windows machine has to return.
   const char * id = nullptr;
   ASSERT_EQ(GCHRON_OK,
-      gchron_zone_id_from_windows("Pacific Standard Time", &id));
+      gchron_zone_id_from_windows("Pacific Standard Time", nullptr, &id));
   EXPECT_STREQ("America/Los_Angeles", id);
 
   // Every row, not a sample: the seven that were missing were exactly the
@@ -260,23 +260,34 @@ TEST(WindowsZones, EveryNameItCarriesResolvesInTheEmbeddedDatabase) {
   size_t checked = 0;
   for (size_t i = 0; i < count; ++i) {
     const char * name = nullptr;
+    const char * territory = nullptr;
     const char * mapped = nullptr;
     ASSERT_EQ(GCHRON_OK,
-        gchron_zone_windows_mapping_at(i, &name, &mapped));
+        gchron_zone_windows_mapping_at(i, &name, &territory, &mapped));
     ASSERT_NE(nullptr, name);
+    ASSERT_NE(nullptr, territory);
     ASSERT_NE(nullptr, mapped);
 
-    // Sorted, because the lookup binary-searches it.
+    // Sorted by name, because the lookup binary-searches it, and then by
+    // territory. A name's first row is its default.
+    const char * previous = "";
+    const char * before = "";
     if (i > 0) {
-      const char * previous = nullptr;
       ASSERT_EQ(GCHRON_OK,
-          gchron_zone_windows_mapping_at(i - 1, &previous, nullptr));
-      ASSERT_LT(std::strcmp(previous, name), 0);
+          gchron_zone_windows_mapping_at(i - 1, &previous, &before, nullptr));
+    }
+    const int order = std::strcmp(previous, name);
+    ASSERT_LE(order, 0);
+    if (order == 0) {
+      ASSERT_LT(std::strcmp(before, territory), 0) << name;
+    }
+    else {
+      ASSERT_STREQ("001", territory) << name << " has no default";
     }
 
     // Reachable through the lookup a caller would use...
     const char * looked_up = nullptr;
-    ASSERT_EQ(GCHRON_OK, gchron_zone_id_from_windows(name, &looked_up))
+    ASSERT_EQ(GCHRON_OK, gchron_zone_id_from_windows(name, territory, &looked_up))
         << name;
     EXPECT_STREQ(mapped, looked_up);
 
@@ -289,13 +300,13 @@ TEST(WindowsZones, EveryNameItCarriesResolvesInTheEmbeddedDatabase) {
   }
   EXPECT_EQ(count, checked);
   EXPECT_EQ(GCHRON_ERR_RANGE,
-      gchron_zone_windows_mapping_at(count, nullptr, nullptr));
+      gchron_zone_windows_mapping_at(count, nullptr, nullptr, nullptr));
 
   // A name no CLDR release carries is RANGE - there is a table, it simply
   // predates that Windows release.
   EXPECT_EQ(GCHRON_ERR_RANGE,
-      gchron_zone_id_from_windows("No Such Standard Time", &id));
-  EXPECT_EQ(GCHRON_ERR_INVALID, gchron_zone_id_from_windows(nullptr, &id));
+      gchron_zone_id_from_windows("No Such Standard Time", nullptr, &id));
+  EXPECT_EQ(GCHRON_ERR_INVALID, gchron_zone_id_from_windows(nullptr, nullptr, &id));
 
   gchron_zonedb_destroy(db);
 }

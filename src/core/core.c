@@ -144,6 +144,12 @@ static const char * const DIAG_STRINGS[GCHRON_DIAG_COUNT] = {
   [GCHRON_DIAG_DIGIT_SET] =
       "a digit set that is not ten characters, or too many of them",
   [GCHRON_DIAG_PATTERN_ENCODING] = "the pattern is not well-formed Unicode",
+  [GCHRON_DIAG_LOCAL_ZONE_UNREADABLE] =
+      "the system's time zone settings could not be read",
+  [GCHRON_DIAG_LOCAL_ZONE_ABSENT] =
+      "nothing on this machine says which time zone it is in",
+  [GCHRON_DIAG_LOCAL_ZONE_UNKNOWN] =
+      "the Windows time zone name is not in the CLDR mapping",
 };
 
 static const char * const UNIT_STRINGS[GCHRON_UNIT_COUNT] = {

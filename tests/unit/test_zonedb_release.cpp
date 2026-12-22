@@ -32,6 +32,7 @@
 
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -327,6 +328,45 @@ TEST(ZoneDbRelease, ARefusedAllocationLeavesNoZone) {
       EXPECT_TRUE(finished) << text;
     }
   }
+}
+
+/*
+ * A listing or a link that failed for want of memory has to be right the next
+ * time it is asked for. The link table used to be marked as read before it was,
+ * and a listing kept the names it had collected and collected them again.
+ */
+TEST(ZoneDbMemory, AFailedListingOrLinkIsRightWhenAskedAgain) {
+  gchrontest::TempDir dir;
+  // A listing looks only at the magic number.
+  dir.write("Alpha", "TZif");
+  dir.write("Beta", "TZif");
+  dir.write("tzdata.zi", "# version 2026a\nL Alpha Gamma\nL Beta Delta\n");
+  const std::vector<std::string> expected = { "Alpha", "Beta", "Delta",
+    "Gamma" };
+  bool finished = false;
+  size_t refused = 0;
+  for (int grants = 0; !finished; ++grants) {
+    ASSERT_LT(grants, 200);
+    gchrontest::FailingAllocator failing(grants, true);
+    GCHRON_ZoneDb * db = nullptr;
+    if (gchron_zonedb_directory(dir.path().c_str(), failing.get(), nullptr,
+            &db) != GCHRON_OK) {
+      continue;
+    }
+    const bool opened_whole = !failing.refused();
+    const char * const * ids = nullptr;
+    size_t count = 0;
+    const GCHRON_Result first = gchron_zonedb_list(db, &ids, &count);
+    if (first != GCHRON_OK) {
+      ++refused;
+      EXPECT_EQ(GCHRON_ERR_OOM, first) << grants;
+      EXPECT_EQ(GCHRON_OK, gchron_zonedb_list(db, &ids, &count)) << grants;
+    }
+    EXPECT_EQ(expected, std::vector<std::string>(ids, ids + count)) << grants;
+    finished = opened_whole && !failing.refused();
+    gchron_zonedb_destroy(db);
+  }
+  EXPECT_GT(refused, 8u);
 }
 
 } // namespace

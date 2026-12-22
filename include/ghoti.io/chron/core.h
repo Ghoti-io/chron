@@ -200,6 +200,11 @@ typedef enum {
   GCHRON_DIAG_DIGIT_SET,               ///< A digit set that is not ten characters.
   GCHRON_DIAG_PATTERN_ENCODING,        ///< The pattern is not well-formed Unicode.
 
+  /* The machine's own zone (gchron_zonedb_local()). */
+  GCHRON_DIAG_LOCAL_ZONE_UNREADABLE,   ///< The system would not say what it is.
+  GCHRON_DIAG_LOCAL_ZONE_ABSENT,       ///< Nothing on the machine names or holds it.
+  GCHRON_DIAG_LOCAL_ZONE_UNKNOWN,      ///< Windows' name for it is not in the mapping.
+
   GCHRON_DIAG_COUNT
 } GCHRON_Diag;
 

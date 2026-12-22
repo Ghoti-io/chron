@@ -24,7 +24,7 @@
  * The zone this machine is set to, and the listing of a zoneinfo directory.
  *
  * **This file is the only place in the library that reads the environment.**
- * `TZ`, `/etc/localtime`, `/etc/timezone` and, on Windows, the registry are
+ * `TZ`, `/etc/localtime`, `/etc/timezone` and Windows' time zone settings are
  * consulted here and nowhere else; everything else takes a zone handle
  * (design.md, mistake M2).
  *
@@ -99,223 +99,246 @@ static bool looks_like_rule(const char * value) {
 
 #if !defined(_WIN32)
 
+/** Copy an identifier if it could be one; *out is NULL if it could not. */
+static GCHRON_Result copy_id(const GCHRON_Allocator * allocator,
+    const char * text, char ** out) {
+  size_t size;
+
+  *out = NULL;
+  if (!gchron_zone_id_is_safe(text)) {
+    return GCHRON_OK;
+  }
+  size = strlen(text) + 1;
+  *out = (char *)gcu_allocator_malloc(allocator, size);
+  if (*out == NULL) {
+    return GCHRON_ERR_OOM;
+  }
+  memcpy(*out, text, size);
+  return GCHRON_OK;
+}
+
 /**
  * The identifier `/etc/localtime` points at, if it is a symlink into a
- * zoneinfo tree.
+ * zoneinfo tree; NULL in @p out if it is not.
  *
  * The target is something like `/usr/share/zoneinfo/America/New_York`, and
  * the identifier is what follows the directory. Read with `readlink` rather
  * than by resolving the path, so that a relative link - Debian writes
  * `../usr/share/zoneinfo/...` - still gives up its tail.
  */
-static char * localtime_link_id(const GCHRON_Allocator * allocator) {
+static GCHRON_Result localtime_link_id(const GCHRON_Allocator * allocator,
+    char ** out) {
   char buffer[1024];
   ssize_t length;
   const char * marker = "zoneinfo/";
   char * found;
-  size_t id_len;
-  char * id;
 
+  *out = NULL;
   length = readlink("/etc/localtime", buffer, sizeof(buffer) - 1);
   if (length <= 0) {
-    return NULL;
+    return GCHRON_OK;
   }
   buffer[length] = '\0';
 
   found = strstr(buffer, marker);
   if (found == NULL) {
-    return NULL;
+    return GCHRON_OK;
   }
-  found += strlen(marker);
-  if (!gchron_zone_id_is_safe(found)) {
-    return NULL;
-  }
-  id_len = strlen(found) + 1;
-  id = (char *)gcu_allocator_malloc(allocator, id_len);
-  if (id != NULL) {
-    memcpy(id, found, id_len);
-  }
-  return id;
+  return copy_id(allocator, found + strlen(marker), out);
 }
 
 /**
- * The identifier `/etc/timezone` names, if that file exists.
+ * The identifier `/etc/timezone` names, if that file exists; NULL in @p out if
+ * it does not.
  *
  * Debian's way of recording the name when `/etc/localtime` is a copy rather
  * than a symlink - in which case the file itself is a perfectly good zone and
  * only its *name* is missing.
  */
-static char * etc_timezone_id(const GCHRON_Allocator * allocator) {
+static GCHRON_Result etc_timezone_id(const GCHRON_Allocator * allocator,
+    char ** out) {
   void * data = NULL;
   size_t len = 0;
   char * text;
-  char * end;
-  char * id = NULL;
+  GCHRON_Result result;
 
-  if (gchron_zone_read_file("/etc/timezone", 1024, allocator, &data, &len)
-      != GCHRON_OK) {
-    return NULL;
+  *out = NULL;
+  result = gchron_zone_read_file("/etc/timezone", 1024, allocator, &data,
+      &len);
+  if (result != GCHRON_OK) {
+    return result == GCHRON_ERR_OOM ? result : GCHRON_OK;
   }
   text = (char *)data;
-  end = text;
-  while (*end != '\0' && *end != '\n' && *end != '\r') {
-    ++end;
-  }
-  *end = '\0';
-  if (gchron_zone_id_is_safe(text)) {
-    id = (char *)gcu_allocator_malloc(allocator, strlen(text) + 1);
-    if (id != NULL) {
-      strcpy(id, text);
-    }
-  }
+  text[strcspn(text, "\r\n")] = '\0';
+  result = copy_id(allocator, text, out);
   gcu_allocator_free(allocator, data);
-  return id;
+  return result;
 }
 
-#endif /* !_WIN32 */
+/** The zone the files under `/etc` describe. */
+static GCHRON_Result system_zone(GCHRON_ZoneDb * db, const GCHRON_Zone ** out,
+    GCHRON_Error * err) {
+  const GCHRON_Allocator * allocator = gchron_zonedb_allocator_of(db);
+  const GCHRON_Limits * limits = gchron_zonedb_limits_of(db);
+  void * data = NULL;
+  size_t len = 0;
+  GCHRON_Result result;
 
-GCHRON_Result gchron_zonedb_local(GCHRON_ZoneDb * db,
-    const GCHRON_Zone ** out) {
-  const GCHRON_Allocator * allocator;
-  const char * tz;
-
-  if (db == NULL || out == NULL) {
-    return GCHRON_ERR_INVALID;
-  }
-  allocator = gchron_zonedb_allocator_of(db);
-
-  /* 1. TZ, if it is set. */
-  tz = getenv("TZ");
-  if (tz != NULL && tz[0] != '\0') {
-    const char * value = (tz[0] == ':') ? tz + 1 : tz;
-    GCHRON_Zone * zone = NULL;
-
-    if (value[0] != '\0') {
-      /*
-       * An identifier is tried first, so that `TZ=GMT0` - which is both a
-       * real zone file and a rule string this parser accepts - resolves to
-       * the file, whose recorded transitions the rule alone cannot give.
-       * Only when no such zone exists is the value read as a rule.
-       *
-       * `EST5EDT` is the example that comes to mind and is not one: a
-       * daylight-saving abbreviation with no transition rule is refused here
-       * (posixtz.c says why), so it reaches the file either way.
-       */
-      if (gchron_zone_id_is_safe(value)
-          && gchron_zonedb_zone(db, value, out) == GCHRON_OK) {
-        return GCHRON_OK;
-      }
-      if (looks_like_rule(value)
-          && gchron_zonedb_posix(db, value, out) == GCHRON_OK) {
-        return GCHRON_OK;
-      }
-      (void)zone;
-    }
-    /*
-     * POSIX: an unparsable TZ means UTC. Following that rather than failing,
-     * because every other implementation does and a program whose environment
-     * is wrong should still be able to print a timestamp.
-     *
-     * What it gets is gchron_zonedb_utc(), a fixed zone at offset zero with
-     * no identifier - so nothing downstream can mistake it for the machine's
-     * own zone, and writing it out gives `Z` rather than a name that would
-     * claim to know where the program is running.
-     */
-    return gchron_zonedb_utc(db, out);
-  }
-
-#if defined(_WIN32)
-  /*
-   * Run on 2026-09-23, on a Windows 11 machine under MSYS2 MINGW64 set to
-   * Central Standard Time: this returned America/Chicago, through the
-   * registry and through the table below.
-   *
-   * TODO(windows): one case stays untried, and it is the one this table
-   * cannot answer by construction - a machine whose zone Windows added after
-   * the CLDR release the table was built from.
-   *
-   * Windows reports a zone by a name of its own - "Pacific Standard Time" -
-   * and CLDR publishes what those mean in IANA terms. A name the table does
-   * not carry is a zone Windows added after the CLDR release it was built
-   * from, which gchron_zone_windows_mapping_version() names.
-   */
-  {
-    DYNAMIC_TIME_ZONE_INFORMATION info;
-    char name[128];
-    const char * id;
-
-    /* Only the POSIX path reads a file, so only it allocates. */
-    (void)allocator;
-
-    if (GetDynamicTimeZoneInformation(&info) == TIME_ZONE_ID_INVALID) {
-      return GCHRON_ERR_IO;
-    }
-    /*
-     * TimeZoneKeyName is the stable registry key, not the localised display
-     * name: on a French Windows the display name is French and the key name
-     * is still "Romance Standard Time", and CLDR maps the key names.
-     */
-    if (WideCharToMultiByte(CP_UTF8, 0, info.TimeZoneKeyName, -1, name,
-            (int)sizeof(name), NULL, NULL) == 0) {
-      return GCHRON_ERR_IO;
-    }
-    id = gchron_windows_zones_lookup(name);
-    if (id == NULL) {
-      /* A name this table does not carry: a newer Windows than the CLDR
-       * release it was generated from. */
-      return GCHRON_ERR_UNSUPPORTED;
-    }
-    return gchron_zonedb_zone(db, id, out);
-  }
-#else
-  /* 2a. /etc/localtime as a symlink: the tail of its target is the name. */
-  {
-    char * id = localtime_link_id(allocator);
+  /* /etc/localtime as a symlink: the tail of its target is the name. Then
+   * /etc/timezone, which names it where /etc/localtime is a copy. */
+  for (int source = 0; source < 2; source++) {
+    char * id = NULL;
+    result = source == 0 ? localtime_link_id(allocator, &id)
+                         : etc_timezone_id(allocator, &id);
     if (id != NULL) {
-      GCHRON_Result result = gchron_zonedb_zone(db, id, out);
+      result = gchron_zonedb_zone(db, id, out);
       gcu_allocator_free(allocator, id);
       if (result == GCHRON_OK) {
-        return GCHRON_OK;
-      }
-    }
-  }
-
-  /* 2b. /etc/timezone names it, and /etc/localtime is a copy. */
-  {
-    char * id = etc_timezone_id(allocator);
-    if (id != NULL) {
-      GCHRON_Result result = gchron_zonedb_zone(db, id, out);
-      gcu_allocator_free(allocator, id);
-      if (result == GCHRON_OK) {
-        return GCHRON_OK;
-      }
-    }
-  }
-
-  /* 2c. /etc/localtime as a plain file: a zone with rules and no name.
-   *     gchron_zone_id() returns NULL for it, which is the honest answer. */
-  {
-    void * data = NULL;
-    size_t len = 0;
-    const GCHRON_Limits * limits = gchron_zonedb_limits_of(db);
-    if (gchron_zone_read_file("/etc/localtime", limits->max_tzif_bytes,
-            allocator, &data, &len) == GCHRON_OK) {
-      GCHRON_Zone * zone = NULL;
-      GCHRON_Result result = gchron_tzif_parse(data, len, limits, allocator,
-          &zone);
-      gcu_allocator_free(allocator, data);
-      if (result == GCHRON_OK) {
-        result = gchron_zonedb_intern(db, LOCAL_KEY, zone, out);
-        if (result != GCHRON_OK) {
-          gchron_zone_free(zone);
-        }
         return result;
       }
     }
+    if (result == GCHRON_ERR_OOM) {
+      return gchron_fail(err, result, GCHRON_DIAG_NONE, 0, 0);
+    }
   }
 
-  return GCHRON_ERR_UNSUPPORTED;
-#endif
+  /* /etc/localtime as a plain file: a zone with rules and no name.
+   * gchron_zone_id() returns NULL for it, which is the honest answer. */
+  result = gchron_zone_read_file("/etc/localtime", limits->max_tzif_bytes,
+      allocator, &data, &len);
+  if (result == GCHRON_OK) {
+    GCHRON_Zone * zone = NULL;
+    result = gchron_tzif_parse(data, len, limits, allocator, &zone);
+    gcu_allocator_free(allocator, data);
+    if (result == GCHRON_OK) {
+      const GCHRON_Zone * kept = NULL;
+      result = gchron_zonedb_intern(db, LOCAL_KEY, zone, &kept);
+      if (kept != zone) {
+        gchron_zone_free(zone);
+      }
+      if (result != GCHRON_OK) {
+        return gchron_fail(err, result, GCHRON_DIAG_NONE, 0, 0);
+      }
+      *out = kept;
+      return GCHRON_OK;
+    }
+  }
+  if (result == GCHRON_ERR_OOM) {
+    return gchron_fail(err, result, GCHRON_DIAG_NONE, 0, 0);
+  }
+  return gchron_fail(err, GCHRON_ERR_UNSUPPORTED,
+      GCHRON_DIAG_LOCAL_ZONE_ABSENT, 0, 0);
+}
+
+#else /* _WIN32 */
+
+/**
+ * The zone Windows is set to.
+ *
+ * Only the asking is here. What the answers mean is
+ * gchron_windows_local_zone()'s to say, on any platform.
+ */
+static GCHRON_Result system_zone(GCHRON_ZoneDb * db, const GCHRON_Zone ** out,
+    GCHRON_Error * err) {
+  GCHRON_WindowsSettings settings;
+  DYNAMIC_TIME_ZONE_INFORMATION info;
+  WCHAR territory[GCHRON_WINDOWS_TERRITORY_UNITS];
+  FILETIME now;
+  ULARGE_INTEGER ticks;
+  int length;
+
+  _Static_assert(sizeof(WCHAR) == sizeof(uint16_t), "WCHAR is UTF-16");
+  _Static_assert(sizeof(info.TimeZoneKeyName) == sizeof(settings.key_name),
+      "TimeZoneKeyName fits");
+
+  memset(&settings, 0, sizeof(settings));
+  if (GetDynamicTimeZoneInformation(&info) == TIME_ZONE_ID_INVALID) {
+    return gchron_fail(err, GCHRON_ERR_IO, GCHRON_DIAG_LOCAL_ZONE_UNREADABLE, 0,
+        0);
+  }
+  memcpy(settings.key_name, info.TimeZoneKeyName, sizeof(settings.key_name));
+  settings.standard_bias_min = (int32_t)(info.Bias + info.StandardBias);
+  settings.daylight_disabled = info.DynamicDaylightTimeDisabled != 0;
+
+  /* A user with no region set leaves this empty, and the zone name's default
+   * is used. */
+  length = GetUserDefaultGeoName(territory, GCHRON_WINDOWS_TERRITORY_UNITS);
+  if (length > 0 && length <= GCHRON_WINDOWS_TERRITORY_UNITS) {
+    memcpy(settings.territory, territory, (size_t)length * sizeof(WCHAR));
+  }
+
+  /* 100 ns ticks since 1601, which is 11644473600 seconds before 1970. */
+  GetSystemTimeAsFileTime(&now);
+  ticks.LowPart = now.dwLowDateTime;
+  ticks.HighPart = now.dwHighDateTime;
+  settings.now.sec = (int64_t)(ticks.QuadPart / 10000000u) - 11644473600;
+
+  return gchron_windows_local_zone(db, &settings, out, err);
+}
+
+#endif /* _WIN32 */
+
+/** The zone a set, non-empty `TZ` means. */
+static GCHRON_Result tz_zone(GCHRON_ZoneDb * db, const char * tz,
+    const GCHRON_Zone ** out) {
+  const char * value = (tz[0] == ':') ? tz + 1 : tz;
+  GCHRON_Result result;
+
+  /*
+   * An identifier is tried first, so that `TZ=GMT0` - which is both a
+   * real zone file and a rule string this parser accepts - resolves to
+   * the file, whose recorded transitions the rule alone cannot give.
+   * Only when no such zone exists is the value read as a rule.
+   *
+   * `EST5EDT` is the example that comes to mind and is not one: a
+   * daylight-saving abbreviation with no transition rule is refused here
+   * (posixtz.c says why), so it reaches the file either way.
+   *
+   * Running out of memory says nothing about the value, so it is reported and
+   * not read as a reason to try the next meaning.
+   */
+  if (gchron_zone_id_is_safe(value)) {
+    result = gchron_zonedb_zone(db, value, out);
+    if (result == GCHRON_OK || result == GCHRON_ERR_OOM) {
+      return result;
+    }
+  }
+  if (looks_like_rule(value)) {
+    result = gchron_zonedb_posix(db, value, out);
+    if (result == GCHRON_OK || result == GCHRON_ERR_OOM) {
+      return result;
+    }
+  }
+  /*
+   * POSIX: an unparsable TZ means UTC. Following that rather than failing,
+   * because every other implementation does and a program whose environment
+   * is wrong should still be able to print a timestamp.
+   *
+   * What it gets is gchron_zonedb_utc(), a fixed zone at offset zero with
+   * no identifier - so nothing downstream can mistake it for the machine's
+   * own zone, and writing it out gives `Z` rather than a name that would
+   * claim to know where the program is running.
+   */
+  return gchron_zonedb_utc(db, out);
+}
+
+GCHRON_Result gchron_zonedb_local(GCHRON_ZoneDb * db,
+    const GCHRON_Zone ** out, GCHRON_Error * err) {
+  const char * tz;
+  GCHRON_Result result;
+
+  gchron_error_clear(err);
+  if (db == NULL || out == NULL) {
+    return gchron_fail(err, GCHRON_ERR_INVALID, GCHRON_DIAG_NONE, 0, 0);
+  }
+  tz = getenv("TZ");
+  if (tz == NULL || tz[0] == '\0') {
+    return system_zone(db, out, err);
+  }
+  result = tz_zone(db, tz, out);
+  return result == GCHRON_OK
+      ? result
+      : gchron_fail(err, result, GCHRON_DIAG_NONE, 0, 0);
 }
 
 /*--------------------------------------------------------------------------*

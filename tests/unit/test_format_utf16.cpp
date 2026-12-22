@@ -1177,6 +1177,9 @@ TEST(FormatUtf16, CompilingSurvivesEveryAllocationFailing) {
   FAIL() << "the pattern never compiled";
 }
 
+#if defined(__linux__) && !defined(__SANITIZE_ADDRESS__) \
+    && !defined(__SANITIZE_THREAD__)
+
 /** Everything a pattern can ask for that needs work, at the longest it goes. */
 Text heavy_pattern() {
   Text pattern;
@@ -1185,9 +1188,6 @@ Text heavy_pattern() {
   }
   return pattern;
 }
-
-#if defined(__linux__) && !defined(__SANITIZE_ADDRESS__) \
-    && !defined(__SANITIZE_THREAD__)
 
 /**
  * Run something on a painted stack, and say how far below its caller's frame

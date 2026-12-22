@@ -229,7 +229,7 @@ each enum's constant named `_REJECT` is `0`.
 
 The library holds no mutable process-wide state. The zone database is an
 object the caller creates (§6.2). The clock is an object the caller passes
-(§9). `TZ`, `TZDIR`, `/etc/localtime` and the Windows registry are read by
+(§9). `TZ`, `TZDIR`, `/etc/localtime` and Windows' zone settings are read by
 functions whose names say they read them, and by nothing else.
 
 ---
@@ -668,11 +668,44 @@ order:
    identifier; if a regular file, it is read as an anonymous TZif zone and
    `gchron_zone_id()` returns `NULL`. Debian's `/etc/timezone` is consulted
    for the name in that case.
-3. On Windows, `GetDynamicTimeZoneInformation()` gives a Windows zone name,
-   which the CLDR `windowsZones.xml` table maps to an IANA identifier. The
-   branch is written and marked `TODO(windows):`. It is done when
-   `gchron_zonedb_local()` on a machine set to Pacific Standard Time returns
-   `America/Los_Angeles`.
+3. On Windows, `GetDynamicTimeZoneInformation()`. Its `TimeZoneKeyName` is a
+   Windows zone name in English whatever the user's language, and CLDR's
+   `windowsZones.xml` maps it to an IANA identifier. The library does not read
+   the registry itself.
+
+`TZ` is read by the same code on every platform. A value that names nothing is
+UTC, as POSIX says, and nothing else is: a failure to find the zone is an error
+with its own diagnostic, and running out of memory while reading `TZ` is
+`GCHRON_ERR_OOM`, not a value that names nothing.
+
+On Windows:
+
+- **The territory decides.** One Windows name covers several IANA zones:
+  "Eastern Standard Time" is `America/Toronto` in Canada. The mapping has CLDR's
+  500 rows, and the user's region from `GetUserDefaultGeoName()` picks one. A
+  region the name has no row for gets the name's default.
+- **An unknown name is refused**, with `GCHRON_DIAG_LOCAL_ZONE_UNKNOWN`. It is a
+  zone Windows added after the mapping's CLDR release. A machine that gives no
+  name gets `GCHRON_DIAG_LOCAL_ZONE_ABSENT`.
+- **Daylight time turned off means standard time all year.** The user can untick
+  it, and Windows then reports the same zone name. A zone that still changes its
+  clocks would be an hour out for half the year, so such a machine gets
+  `Etc/GMT+5` and the like, or a fixed-offset zone with no identifier where the
+  offset has minutes in it. Windows sets the same flag for zones that have no
+  daylight time; those keep their name if their offset is the one Windows gives
+  and they have no later transition.
+- The C runtime's zone functions and variables are not used.
+
+`src/zone/local.c` makes the calls and does nothing else.
+`src/zone/windows_local.c` decides what the answers mean, from plain data, and is
+compiled and tested on every platform.
+
+**What has been run.** An earlier form of this branch, without the territory or
+the daylight setting, gave `America/Chicago` on a Windows 11 machine set to
+Central Standard Time (2026-09-23). The present form has been run under Wine
+only, with the zone and the region changed between runs. Wine cannot be made to
+report daylight time turned off, an unknown name or no name, so those are tested
+as plain data. None of it has been run on Windows.
 
 Nothing else in the library calls this. A `ZonedDateTime` never has an
 implicit zone.
@@ -1320,9 +1353,9 @@ src/parse/      options.c rfc3339.c write_rfc3339.c duration_text.c
                 iso8601_duration.c toml.c yaml.c
 src/format/     compile.c emit.c utf16.c scan.c named.c names.c
                 names_english.c httpdate.c
-src/zone/       tzif.c posixtz.c zonedb.c zone.c zoned.c local.c rfc9557.c
-                tzdata_embedded.c windows_zones.c  (the last two generated;
-                local.c carries the TODO(windows) branches)
+src/zone/       tzif.c posixtz.c zonedb.c zone.c zoned.c local.c windows_local.c
+                rfc9557.c tzdata_embedded.c windows_zones.c  (the last two
+                generated)
 src/ecmascript/ parse.c write.c
 src/clock/      clock.c  (one #ifdef _WIN32 branch)
 src/leap/       leap.c tai.c leap_builtin.c (generated)

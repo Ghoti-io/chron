@@ -664,7 +664,7 @@ static int compare_link(const void * a, const void * b) {
  * lock. Failure is not an error: a directory with no `tzdata.zi` simply has
  * no links, and every lookup then behaves as it did before.
  */
-static void build_links(GCHRON_ZoneDb * db) {
+static GCHRON_Result build_links(GCHRON_ZoneDb * db) {
   char * path;
   void * data = NULL;
   size_t len = 0;
@@ -672,8 +672,8 @@ static void build_links(GCHRON_ZoneDb * db) {
   size_t index = 0;
   char * cursor;
   char * end;
+  GCHRON_Result result;
 
-  db->links_built = true;
   /*
    * The same file read under the same cap as read_version(). They were 4 MiB
    * here and 1 MiB there, so a tzdata.zi between the two would have loaded
@@ -683,18 +683,25 @@ static void build_links(GCHRON_ZoneDb * db) {
    * described one file and disagreed about it.
    */
   if (db->directory == NULL) {
-    return;
+    db->links_built = true;
+    return GCHRON_OK;
   }
   path = join_path(db->allocator, db->directory, "tzdata.zi");
   if (path == NULL) {
-    return;
+    return GCHRON_ERR_OOM;
   }
-  if (gchron_zone_read_file(path, db->limits.max_tzdata_bytes, db->allocator,
-          &data, &len) != GCHRON_OK) {
-    gcu_allocator_free(db->allocator, path);
-    return;
-  }
+  result = gchron_zone_read_file(path, db->limits.max_tzdata_bytes,
+      db->allocator, &data, &len);
   gcu_allocator_free(db->allocator, path);
+  if (result == GCHRON_ERR_OOM) {
+    return result;
+  }
+  /* A directory with no usable tzdata.zi has no links to offer, and that is an
+   * answer. Running out of memory is not, so it is asked again next time. */
+  if (result != GCHRON_OK) {
+    db->links_built = true;
+    return GCHRON_OK;
+  }
 
   /* Count first, so the arrays are allocated once. */
   cursor = (char *)data;
@@ -709,7 +716,8 @@ static void build_links(GCHRON_ZoneDb * db) {
   }
   if (count == 0) {
     gcu_allocator_free(db->allocator, data);
-    return;
+    db->links_built = true;
+    return GCHRON_OK;
   }
 
   db->link_names = (const char **)gcu_allocator_malloc(db->allocator,
@@ -722,7 +730,7 @@ static void build_links(GCHRON_ZoneDb * db) {
     db->link_names = NULL;
     db->link_targets = NULL;
     gcu_allocator_free(db->allocator, data);
-    return;
+    return GCHRON_ERR_OOM;
   }
 
   /*
@@ -809,26 +817,34 @@ static void build_links(GCHRON_ZoneDb * db) {
       db->link_targets[j] = target;
     }
   }
+  db->links_built = true;
+  return GCHRON_OK;
 }
 
 /**
- * What the tzdb says @p id is a link to, or NULL. The caller holds the lock.
+ * What the tzdb says @p id is a link to, or NULL in @p out. The caller holds the
+ * lock.
  */
-static const char * link_target(GCHRON_ZoneDb * db, const char * id) {
+static GCHRON_Result link_target(GCHRON_ZoneDb * db, const char * id,
+    const char ** out) {
   const char ** found;
 
+  *out = NULL;
   if (!db->links_built) {
-    build_links(db);
+    GCHRON_Result result = build_links(db);
+    if (result != GCHRON_OK) {
+      return result;
+    }
   }
   if (db->link_count == 0) {
-    return NULL;
+    return GCHRON_OK;
   }
   found = (const char **)bsearch(&id, db->link_names, db->link_count,
       sizeof(char *), compare_link);
-  if (found == NULL) {
-    return NULL;
+  if (found != NULL) {
+    *out = db->link_targets[found - db->link_names];
   }
-  return db->link_targets[found - db->link_names];
+  return GCHRON_OK;
 }
 
 static GCHRON_Result load_zone(GCHRON_ZoneDb * db, const char * id,
@@ -891,14 +907,24 @@ static GCHRON_Result load_zone(GCHRON_ZoneDb * db, const char * id,
      * CLDR, Java and a great deal of existing configuration still use, and
      * the embedded database could while the system one could not.
      */
-    const char * target = link_target(db, id);
-    if (target != NULL && strcmp(target, id) != 0) {
+    const char * target;
+    if (link_target(db, id, &target) != GCHRON_OK) {
+      return GCHRON_ERR_OOM;
+    }
+    /* join_path() refuses an unsafe name too, so that is asked first: what is
+     * left for its NULL to mean is that there was no memory. */
+    if (target != NULL && strcmp(target, id) != 0
+        && gchron_zone_id_is_safe(target)) {
       char * link_path = join_path(db->allocator, db->directory, target);
-      if (link_path != NULL) {
-        result = gchron_zone_read_file(link_path, db->limits.max_tzif_bytes,
-            db->allocator, &data, &len);
-        gcu_allocator_free(db->allocator, link_path);
+      if (link_path == NULL) {
+        return GCHRON_ERR_OOM;
       }
+      result = gchron_zone_read_file(link_path, db->limits.max_tzif_bytes,
+          db->allocator, &data, &len);
+      gcu_allocator_free(db->allocator, link_path);
+    }
+    if (result == GCHRON_ERR_OOM) {
+      return result;
     }
     if (result != GCHRON_OK) {
       /*
@@ -974,7 +1000,11 @@ GCHRON_Result gchron_zonedb_zone(GCHRON_ZoneDb * db, const char * id,
       /* The same `tzdata.zi` that made the lookup work also says what the
        * name resolved to, so a directory-backed database can now answer
        * gchron_zone_canonical_id() as truthfully as the embedded one. */
-      canonical_name = link_target(db, id);
+      if (link_target(db, id, &canonical_name) != GCHRON_OK) {
+        gchron_zone_free(zone);
+        db_unlock(db);
+        return GCHRON_ERR_OOM;
+      }
     }
     if (canonical_name != NULL && strcmp(canonical_name, id) != 0) {
       char * canonical = dup_string(db->allocator, canonical_name);
@@ -1258,10 +1288,10 @@ GCHRON_Result gchron_zonedb_intern(GCHRON_ZoneDb * db, const char * key,
   db_lock(db);
   existing = cache_find(db, key);
   if (existing != NULL) {
-    /* Somebody else interned one first. The caller frees theirs. */
+    /* There is one already. The caller sees that it is not theirs. */
     db_unlock(db);
     *out = existing;
-    return GCHRON_ERR_LIMIT;
+    return GCHRON_OK;
   }
   result = cache_add(db, key, zone);
   db_unlock(db);
@@ -1270,6 +1300,16 @@ GCHRON_Result gchron_zonedb_intern(GCHRON_ZoneDb * db, const char * key,
   }
   *out = zone;
   return GCHRON_OK;
+}
+
+/** Forget a listing that failed part way, so that the next starts afresh. */
+static void discard_ids(GCHRON_ZoneDb * db) {
+  for (size_t i = 0; i < db->id_count; ++i) {
+    gcu_allocator_free(db->allocator, db->ids[i]);
+  }
+  gcu_allocator_free(db->allocator, db->ids);
+  db->ids = NULL;
+  db->id_count = 0;
 }
 
 /** Append one identifier to the database's list. The caller holds the lock. */
@@ -1319,6 +1359,9 @@ GCHRON_Result gchron_zonedb_ids_of(GCHRON_ZoneDb * db,
       if (result == GCHRON_OK) {
         db->ids_built = true;
       }
+      else {
+        discard_ids(db);
+      }
       db_unlock(db);
       if (result != GCHRON_OK) {
         return result;
@@ -1345,7 +1388,7 @@ GCHRON_Result gchron_zonedb_ids_of(GCHRON_ZoneDb * db,
        */
       size_t i;
       if (!db->links_built) {
-        build_links(db);
+        result = build_links(db);
       }
       for (i = 0; i < db->link_count && result == GCHRON_OK; ++i) {
         size_t j;
@@ -1379,6 +1422,9 @@ GCHRON_Result gchron_zonedb_ids_of(GCHRON_ZoneDb * db,
         qsort(db->ids, db->id_count, sizeof(char *), compare_ids);
       }
       db->ids_built = true;
+    }
+    else {
+      discard_ids(db);
     }
   }
   db_unlock(db);

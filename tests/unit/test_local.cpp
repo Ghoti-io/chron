@@ -61,7 +61,7 @@ protected:
     gchrontest::ZoneDb db;
     const GCHRON_Zone * zone = nullptr;
     set_tz(value);
-    *result = gchron_zonedb_local(db.get(), &zone);
+    *result = gchron_zonedb_local(db.get(), &zone, nullptr);
     if (*result != GCHRON_OK) {
       return std::string();
     }
@@ -127,7 +127,7 @@ TEST_F(Local, TzNamingARuleWithNoZoneFileIsThatRule) {
   gchrontest::ZoneDb db;
   const GCHRON_Zone * zone = nullptr;
   set_tz("XYZ5");
-  ASSERT_EQ(GCHRON_OK, gchron_zonedb_local(db.get(), &zone));
+  ASSERT_EQ(GCHRON_OK, gchron_zonedb_local(db.get(), &zone, nullptr));
   GCHRON_Instant when = { 1789918200, 0 };
   GCHRON_ZoneInfo info{};
   ASSERT_EQ(GCHRON_OK, gchron_zone_offset_at(zone, when, &info));
@@ -151,7 +151,7 @@ TEST_F(Local, AnUnusableTzIsUtcAndCarriesNoName) {
     gchrontest::ZoneDb db;
     const GCHRON_Zone * zone = nullptr;
     set_tz(bad);
-    ASSERT_EQ(GCHRON_OK, gchron_zonedb_local(db.get(), &zone)) << bad;
+    ASSERT_EQ(GCHRON_OK, gchron_zonedb_local(db.get(), &zone, nullptr)) << bad;
     EXPECT_EQ(nullptr, gchron_zone_id(zone)) << bad;
 
     GCHRON_Instant when = { 1789918200, 0 };
@@ -193,7 +193,7 @@ TEST_F(Local, TheMachinesOwnZoneIsUsableAndHandedBackRatherThanRebuilt) {
   gchrontest::ZoneDb db;
   const GCHRON_Zone * zone = nullptr;
   set_tz(nullptr);
-  ASSERT_EQ(GCHRON_OK, gchron_zonedb_local(db.get(), &zone));
+  ASSERT_EQ(GCHRON_OK, gchron_zonedb_local(db.get(), &zone, nullptr));
   ASSERT_NE(nullptr, zone);
 
   GCHRON_Instant when = { 1789918200, 0 };
@@ -205,7 +205,7 @@ TEST_F(Local, TheMachinesOwnZoneIsUsableAndHandedBackRatherThanRebuilt) {
   // Zone identity is pointer identity within one database, so asking twice
   // must not build it twice.
   const GCHRON_Zone * again = nullptr;
-  ASSERT_EQ(GCHRON_OK, gchron_zonedb_local(db.get(), &again));
+  ASSERT_EQ(GCHRON_OK, gchron_zonedb_local(db.get(), &again, nullptr));
   EXPECT_EQ(zone, again);
 
   const char * id = gchron_zone_id(zone);
@@ -220,8 +220,77 @@ TEST_F(Local, NeitherArgumentMayBeNull) {
   gchrontest::ZoneDb db;
   const GCHRON_Zone * zone = nullptr;
   set_tz("Europe/Paris");
-  EXPECT_EQ(GCHRON_ERR_INVALID, gchron_zonedb_local(nullptr, &zone));
-  EXPECT_EQ(GCHRON_ERR_INVALID, gchron_zonedb_local(db.get(), nullptr));
+  EXPECT_EQ(GCHRON_ERR_INVALID, gchron_zonedb_local(nullptr, &zone, nullptr));
+  EXPECT_EQ(GCHRON_ERR_INVALID, gchron_zonedb_local(db.get(), nullptr, nullptr));
+}
+
+/*
+ * Running out of memory is not a statement about `TZ`. It used to be read as
+ * one: the lookup failed, the value was then no rule either, and the answer was
+ * UTC, with success.
+ */
+TEST_F(Local, AFailedAllocationIsReportedAndNeverReadAsUtc) {
+  // A zone, a link that only tzdata.zi may know, a rule, and the machine's own.
+  for (const char * tz : { "Europe/Paris", "US/Central",
+           "CET-1CEST,M3.5.0,M10.5.0/3", "" }) {
+    set_tz(tz);
+    gchrontest::ZoneDb reference;
+    const GCHRON_Zone * expected = nullptr;
+    if (gchron_zonedb_local(reference.get(), &expected, nullptr)
+        != GCHRON_OK) {
+      // Only the machine's own zone may be missing.
+      ASSERT_STREQ("", tz);
+      continue;
+    }
+    const char * const expected_id = gchron_zone_id(expected);
+
+    for (bool once : { false, true }) {
+      bool finished = false;
+      size_t refused = 0;
+      for (int grants = 0; !finished; ++grants) {
+        ASSERT_LT(grants, 1000);
+        gchrontest::FailingAllocator failing(grants, once);
+        GCHRON_ZoneDb * db = nullptr;
+#ifdef _WIN32
+        GCHRON_Result opened =
+            gchron_zonedb_embedded(failing.get(), nullptr, &db);
+#else
+        GCHRON_Result opened =
+            gchron_zonedb_system(failing.get(), nullptr, &db);
+#endif
+        if (opened != GCHRON_OK || failing.refused()) {
+          gchron_zonedb_destroy(db);
+          continue;
+        }
+        const GCHRON_Zone * zone = nullptr;
+        GCHRON_Error err{};
+        const GCHRON_Result result = gchron_zonedb_local(db, &zone, &err);
+        if (result == GCHRON_OK) {
+          const char * id = gchron_zone_id(zone);
+          EXPECT_STREQ(expected_id == nullptr ? "" : expected_id,
+              id == nullptr ? "" : id)
+              << tz << " after " << grants;
+          finished = !failing.refused();
+        }
+        else {
+          ++refused;
+          EXPECT_EQ(GCHRON_ERR_OOM, result) << tz << " after " << grants;
+          EXPECT_EQ(result, err.code);
+          EXPECT_EQ(nullptr, zone);
+          // One failure is over when it is over: the next call answers.
+          if (once) {
+            EXPECT_EQ(GCHRON_OK, gchron_zonedb_local(db, &zone, nullptr));
+            const char * id = gchron_zone_id(zone);
+            EXPECT_STREQ(expected_id == nullptr ? "" : expected_id,
+                id == nullptr ? "" : id)
+                << tz << " again after " << grants;
+          }
+        }
+        gchron_zonedb_destroy(db);
+      }
+      EXPECT_GT(refused, 2u) << tz << ": nothing was refused";
+    }
+  }
 }
 
 int main(int argc, char ** argv) {

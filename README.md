@@ -192,8 +192,8 @@ program that links `ghoti.io-chron-0` links this too.
 The formats above are built. The embedded zone database is generated at
 build time from the machine's zoneinfo tree.
 
-The Windows zone-name mapping is generated and committed. It has not been
-run on Windows.
+The Windows zone-name mapping is generated and committed. Finding the zone a
+Windows machine is set to has been run under Wine and not yet on Windows.
 
 ## License
 

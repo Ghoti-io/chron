@@ -31,8 +31,9 @@
  * **There is no process-wide zone.** Every operation here takes a zone handle,
  * every zone comes from a database the caller created, and the two functions
  * that read the environment say so in their names (design.md, mistake M2).
- * `TZ`, `TZDIR`, `/etc/localtime` and the Windows registry are read by
- * gchron_zonedb_local() and by nothing else.
+ * `TZ`, `/etc/localtime` and Windows' time zone settings are read by
+ * gchron_zonedb_local(), and `TZDIR` by gchron_zonedb_system(), and by nothing
+ * else.
  *
  * Reference: RFC 8536, *The Time Zone Information Format (TZif)* (2019), and
  * `tzfile(5)` for the version-4 additions; POSIX.1-2024, *Environment
@@ -387,23 +388,39 @@ GCHRON_API GCHRON_Result gchron_zonedb_posix(GCHRON_ZoneDb * db,
  * 2. `/etc/localtime`. A symlink gives the identifier from its target's path
  *    under `zoneinfo`; a regular file is read as an anonymous TZif zone, and
  *    Debian's `/etc/timezone` is consulted for the name.
- * 3. On Windows, `GetDynamicTimeZoneInformation()` and the CLDR
- *    `windowsZones.xml` mapping, read from the `TimeZoneKeyName` registry
- *    value rather than the localised display name. A zone Windows added
- *    after the mapping's CLDR release has no identifier here and is refused
- *    with `GCHRON_ERR_RANGE` rather than guessed at;
- *    gchron_zone_windows_mapping_version() names that release.
+ * 3. On Windows, `GetDynamicTimeZoneInformation()`, whose `TimeZoneKeyName` is
+ *    mapped by gchron_zone_id_from_windows() for the user's region. A name the
+ *    mapping does not have, which is a zone Windows added after the mapping's
+ *    CLDR release, is refused and never guessed at.
+ *
+ * A Windows user can turn daylight time off, and the machine is then on standard
+ * time all year. A zone that still changes its clocks is not where that machine
+ * is. It gets the `Etc/GMT` zone of its standard offset, or, for an offset with
+ * no such zone, a fixed-offset zone whose gchron_zone_id() is NULL.
+ *
+ * `TZ` is read the same way on every platform. POSIX says a value that names no
+ * zone means UTC, so that is what it gets: gchron_zonedb_utc(), which has no
+ * identifier. Nothing else is ever answered with UTC in place of an error.
  *
  * Nothing else in the library calls this. A GCHRON_ZonedDateTime never has an
  * implicit zone.
  *
  * @param db The database, which caches the result.
  * @param out Receives a borrowed zone on success; untouched on failure.
- * @return GCHRON_OK; GCHRON_ERR_UNSUPPORTED when the machine's zone cannot be
- *   determined; the loader's errors otherwise.
+ * @param err Receives the detail; may be NULL.
+ * @return GCHRON_OK, or:
+ *   - GCHRON_ERR_IO with GCHRON_DIAG_LOCAL_ZONE_UNREADABLE: Windows' call failed.
+ *   - GCHRON_ERR_UNSUPPORTED with GCHRON_DIAG_LOCAL_ZONE_ABSENT: nothing names the
+ *     zone.
+ *   - GCHRON_ERR_RANGE with GCHRON_DIAG_LOCAL_ZONE_UNKNOWN: Windows named one the
+ *     mapping does not have. gchron_zone_windows_mapping_version() says which
+ *     release the mapping is.
+ *   - GCHRON_ERR_UNSUPPORTED with GCHRON_DIAG_ZONE_NOT_FOUND: the zone is known, and
+ *     @p db does not have it.
+ *   - GCHRON_ERR_OOM, GCHRON_ERR_INVALID, and the loader's other errors.
  */
 GCHRON_API GCHRON_Result gchron_zonedb_local(GCHRON_ZoneDb * db,
-    const GCHRON_Zone ** out);
+    const GCHRON_Zone ** out, GCHRON_Error * err);
 
 /*--------------------------------------------------------------------------*
  * What the data says about itself
@@ -635,14 +652,19 @@ GCHRON_API void gchron_zone_dump(const GCHRON_Zone * zone, FILE * stream);
  * is a zone Windows added after that release, and the version is what makes
  * that diagnosable rather than mysterious.
  *
+ * One Windows name covers several IANA zones, and which one depends on the
+ * country: `"Eastern Standard Time"` is `America/Toronto` in Canada.
+ *
  * @param windows_name The Windows zone key name.
+ * @param territory An ISO 3166 code in capitals, such as `"CA"`. NULL, or one the
+ *   name has no row for, gives the name's default.
  * @param out Receives a borrowed, static identifier; never freed. Untouched
  *   on failure.
  * @return GCHRON_OK; GCHRON_ERR_RANGE when the table does not carry that
  *   name; GCHRON_ERR_INVALID.
  */
 GCHRON_API GCHRON_Result gchron_zone_id_from_windows(const char * windows_name,
-    const char ** out);
+    const char * territory, const char ** out);
 
 /**
  * @brief The CLDR release the Windows mapping came from.
@@ -652,7 +674,7 @@ GCHRON_API GCHRON_Result gchron_zone_id_from_windows(const char * windows_name,
 GCHRON_API const char * gchron_zone_windows_mapping_version(void);
 
 /**
- * @brief How many Windows names the mapping carries.
+ * @brief How many rows the Windows mapping has.
  *
  * @return The count.
  */
@@ -662,17 +684,21 @@ GCHRON_API size_t gchron_zone_windows_mapping_count(void);
  * @brief One row of the Windows mapping, by position.
  *
  * For a caller building a picker, or checking the whole table against a zone
- * database. Sorted by the Windows name.
+ * database. Sorted by the Windows name and then the territory; a name's default
+ * row, `"001"`, is its first.
  *
  * @param index 0 .. gchron_zone_windows_mapping_count() - 1.
  * @param out_windows_name Receives the Windows key name; borrowed and static.
  *   May be NULL.
+ * @param out_territory Receives the ISO 3166 code, or `"001"`; borrowed and
+ *   static. May be NULL.
  * @param out_id Receives the IANA identifier; borrowed and static. May be
  *   NULL.
  * @return GCHRON_OK, or GCHRON_ERR_RANGE when @p index is past the end.
  */
 GCHRON_API GCHRON_Result gchron_zone_windows_mapping_at(size_t index,
-    const char ** out_windows_name, const char ** out_id);
+    const char ** out_windows_name, const char ** out_territory,
+    const char ** out_id);
 
 #ifdef __cplusplus
 }
