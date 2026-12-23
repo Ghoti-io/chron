@@ -1416,18 +1416,20 @@ the caller on a failing call, and the `CountingAllocator` pattern from
 | `max_tzif_bytes` | zone loader | size of one TZif file |
 | `max_tzdata_bytes` | zone database | size of `tzdata.zi` |
 | `max_transitions` | TZif reader | transition records in one zone |
+| `max_zone_types` | TZif reader | local-time types in one zone |
 | `max_zones` | database | zones loaded and cached |
-| `max_parse_length` | every parser | bytes of input |
+| `max_parse_length` | date and time parsers | bytes of input, or UTF-16 code units |
 | `max_format_length` | format compiler | bytes of pattern, or UTF-16 code units |
 | `max_format_items` | format compiler | compiled items |
-| `max_leap_records` | leap table | rows |
+| `max_leap_entries` | leap table | rows in one `leap-seconds.list` |
 
-Zero means no limit; `gchron_limits_default()` fills them; every parser and
-loader takes one; `ERR_LIMIT` names the field in the message.
+Zero means no limit; `gchron_limits_default()` fills them; going past one is
+`ERR_LIMIT`. The parsers, the format compiler and the zone loaders take a
+`GCHRON_Limits`. The leap-table readers do not: they always apply the default
+`max_leap_entries`.
 
-`GCHRON_Limits` carries only the fields something enforces:
-`max_parse_length`, `max_tzif_bytes`, `max_transitions`, `max_zone_types`,
-`max_zones` and `max_tzdata_bytes`. A limit nothing reads is a promise nothing keeps, and this
+These nine fields are all that `GCHRON_Limits` carries, because it carries
+only the fields something enforces. A limit nothing reads is a promise nothing keeps, and this
 suite has the scar: `regex` declared table flags it never consulted, and the
 mechanism they implied was designed twice before anyone noticed the field was
 dead.
