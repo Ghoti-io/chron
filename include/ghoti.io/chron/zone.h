@@ -69,8 +69,10 @@ typedef struct GCHRON_ZoneDb GCHRON_ZoneDb;
 /**
  * @brief One zone's rules.
  *
- * Immutable once returned, **borrowed** from the database that produced it,
- * and valid until that database is destroyed. Never freed by the caller.
+ * A zone is immutable once built and may be read by any number of threads at
+ * once, whichever kind it is: named, a fixed offset, a rule, or this system's.
+ * It is **borrowed** from the database that produced it and valid until that
+ * database is destroyed. Never freed by the caller.
  */
 typedef struct GCHRON_Zone GCHRON_Zone;
 
