@@ -192,7 +192,7 @@ TEST(Leap, ParsingRejectsAFileWithNoExpiry) {
   GCHRON_Error err{};
   EXPECT_EQ(GCHRON_ERR_FORMAT,
       gchron_leap_table_parse(kNoExpiry, sizeof(kNoExpiry) - 1, nullptr,
-          &table, &err));
+          nullptr, &table, &err));
   EXPECT_EQ(GCHRON_DIAG_LEAP_TABLE_NO_EXPIRY, err.diag);
   EXPECT_EQ(nullptr, table);
 }
@@ -203,7 +203,8 @@ TEST(Leap, ParsingRejectsAnEmptyTableAndOneOutOfOrder) {
 
   static const char kEmpty[] = "# nothing but prose\n#@\t4023129600\n";
   EXPECT_EQ(GCHRON_ERR_FORMAT,
-      gchron_leap_table_parse(kEmpty, sizeof(kEmpty) - 1, nullptr, &table,
+      gchron_leap_table_parse(kEmpty, sizeof(kEmpty) - 1, nullptr, nullptr,
+          &table,
           &err));
   EXPECT_EQ(GCHRON_DIAG_LEAP_TABLE_EMPTY, err.diag);
 
@@ -213,7 +214,7 @@ TEST(Leap, ParsingRejectsAnEmptyTableAndOneOutOfOrder) {
       "2272060800\t10\n";
   EXPECT_EQ(GCHRON_ERR_FORMAT,
       gchron_leap_table_parse(kBackwards, sizeof(kBackwards) - 1, nullptr,
-          &table, &err));
+          nullptr, &table, &err));
   EXPECT_EQ(GCHRON_DIAG_LEAP_TABLE_ORDER, err.diag);
 }
 
@@ -230,7 +231,7 @@ TEST(Leap, ANegativeLeapSecondIsRecordedAsOne) {
   GCHRON_LeapTable * table = nullptr;
   ASSERT_EQ(GCHRON_OK,
       gchron_leap_table_parse(kNegative, sizeof(kNegative) - 1, nullptr,
-          &table, nullptr));
+          nullptr, &table, nullptr));
   ASSERT_EQ(3u, gchron_leap_table_count(table));
 
   GCHRON_LeapEntry third{};
@@ -403,7 +404,8 @@ TEST(LeapPolicy, PastTheTablesExpiryTheAnswerIsExpiredNotInvalid) {
       "2287785600\t11\n";
   GCHRON_LeapTable * stale = nullptr;
   ASSERT_EQ(GCHRON_OK,
-      gchron_leap_table_parse(kStale, sizeof(kStale) - 1, nullptr, &stale,
+      gchron_leap_table_parse(kStale, sizeof(kStale) - 1, nullptr, nullptr,
+          &stale,
           nullptr));
   opts.leap_table = stale;
 
@@ -438,7 +440,8 @@ TEST(Leap, AnExpiryWithTrailingJunkIsRefusedRatherThanTruncated) {
   GCHRON_LeapTable * table = nullptr;
   GCHRON_Error err{};
   EXPECT_EQ(GCHRON_ERR_FORMAT,
-      gchron_leap_table_parse(kJunk, sizeof(kJunk) - 1, nullptr, &table, &err));
+      gchron_leap_table_parse(kJunk, sizeof(kJunk) - 1, nullptr, nullptr,
+          &table, &err));
   EXPECT_EQ(GCHRON_DIAG_LEAP_TABLE_MALFORMED, err.diag);
   EXPECT_EQ(nullptr, table);
 
@@ -448,7 +451,8 @@ TEST(Leap, AnExpiryWithTrailingJunkIsRefusedRatherThanTruncated) {
       "#@\t4023129600\n"
       "2272060800\t10\n";
   EXPECT_EQ(GCHRON_ERR_FORMAT,
-      gchron_leap_table_parse(kUpdated, sizeof(kUpdated) - 1, nullptr, &table,
+      gchron_leap_table_parse(kUpdated, sizeof(kUpdated) - 1, nullptr, nullptr,
+          &table,
           &err));
 
   // And a comment after the number is not junk - the real file has them.
@@ -456,7 +460,8 @@ TEST(Leap, AnExpiryWithTrailingJunkIsRefusedRatherThanTruncated) {
       "#@\t4023129600 # expires 28 June 2027\n"
       "2272060800\t10\n";
   EXPECT_EQ(GCHRON_OK,
-      gchron_leap_table_parse(kComment, sizeof(kComment) - 1, nullptr, &table,
+      gchron_leap_table_parse(kComment, sizeof(kComment) - 1, nullptr, nullptr,
+          &table,
           &err));
   gchron_leap_table_destroy(table);
 }
@@ -475,7 +480,8 @@ TEST(Leap, AnOffsetThatMovesByMoreThanASecondIsRefused) {
   GCHRON_LeapTable * table = nullptr;
   GCHRON_Error err{};
   EXPECT_EQ(GCHRON_ERR_FORMAT,
-      gchron_leap_table_parse(kJump, sizeof(kJump) - 1, nullptr, &table, &err));
+      gchron_leap_table_parse(kJump, sizeof(kJump) - 1, nullptr, nullptr,
+          &table, &err));
   EXPECT_EQ(GCHRON_DIAG_LEAP_TABLE_STEP, err.diag);
 
   // A row that changes nothing is refused by the same rule: the file records
@@ -485,7 +491,8 @@ TEST(Leap, AnOffsetThatMovesByMoreThanASecondIsRefused) {
       "2272060800\t10\n"
       "2287785600\t10\n";
   EXPECT_EQ(GCHRON_ERR_FORMAT,
-      gchron_leap_table_parse(kSame, sizeof(kSame) - 1, nullptr, &table, &err));
+      gchron_leap_table_parse(kSame, sizeof(kSame) - 1, nullptr, nullptr,
+          &table, &err));
   EXPECT_EQ(GCHRON_DIAG_LEAP_TABLE_STEP, err.diag);
 
   // The first row is the baseline UTC started from, and may be any value.
@@ -495,7 +502,7 @@ TEST(Leap, AnOffsetThatMovesByMoreThanASecondIsRefused) {
       "2287785600\t11\n";
   EXPECT_EQ(GCHRON_OK,
       gchron_leap_table_parse(kBaseline, sizeof(kBaseline) - 1, nullptr,
-          &table, &err));
+          nullptr, &table, &err));
   gchron_leap_table_destroy(table);
 }
 
@@ -522,7 +529,7 @@ TEST(Leap, TheSecondANegativeLeapRemovesIsAGapNotAnInstant) {
   GCHRON_LeapTable * table = nullptr;
   ASSERT_EQ(GCHRON_OK,
       gchron_leap_table_parse(kNegative, sizeof(kNegative) - 1, nullptr,
-          &table, nullptr));
+          nullptr, &table, nullptr));
 
   GCHRON_LeapEntry third{};
   ASSERT_EQ(GCHRON_OK, gchron_leap_table_entry(table, 2, &third));
@@ -556,6 +563,131 @@ TEST(Leap, TheSecondANegativeLeapRemovesIsAGapNotAnInstant) {
   }
 
   gchron_leap_table_destroy(table);
+}
+
+/**
+ * A conforming `leap-seconds.list` with @p rows data lines.
+ *
+ * Every row has to satisfy the rules the parser enforces before it reaches
+ * the cap - strictly increasing timestamps, and an offset that moves by
+ * exactly one - or a test aiming at the cap would be stopped by a different
+ * refusal and pass for the wrong reason.
+ */
+static std::string leap_file_of(size_t rows) {
+  std::string text = "#@\t4102444800\n";
+  for (size_t i = 0; i < rows; ++i) {
+    text += std::to_string(2272060800 + static_cast<int64_t>(i) * 31536000);
+    text += "\t";
+    text += std::to_string(10 + i);
+    text += "\n";
+  }
+  return text;
+}
+
+/**
+ * The cap on rows is the caller's, not the default's.
+ *
+ * This is the control for the defect this test was written with: the parser
+ * called gchron_limits_default() itself and read `max_leap_entries` from
+ * *that*, so a caller's value was read by nothing - and could not have been,
+ * because the function took no limits argument at all. Forty rows is far
+ * under the default of 1024, so before the fix every assertion below about a
+ * tightened cap passed the file.
+ */
+TEST(Leap, TheRowCapIsTheCallersAndNotTheDefault) {
+  const std::string text = leap_file_of(40);
+  GCHRON_Limits limits{};
+  gchron_limits_default(&limits);
+  limits.max_leap_entries = 8;
+
+  GCHRON_LeapTable * table = nullptr;
+  GCHRON_Error err{};
+  EXPECT_EQ(GCHRON_ERR_LIMIT,
+      gchron_leap_table_parse(text.data(), text.size(), nullptr, &limits,
+          &table, &err))
+      << "a caller's cap of 8 accepted 40 rows";
+  EXPECT_EQ(nullptr, table);
+
+  // The same bytes, with the cap the caller did not touch.
+  ASSERT_EQ(GCHRON_OK,
+      gchron_leap_table_parse(text.data(), text.size(), nullptr, nullptr,
+          &table, nullptr));
+  EXPECT_EQ(40u, gchron_leap_table_count(table));
+  gchron_leap_table_destroy(table);
+}
+
+/**
+ * Going past the cap is a limit, and says so.
+ *
+ * It reported GCHRON_DIAG_LEAP_TABLE_MALFORMED, whose own documentation is "a
+ * `leap-seconds.list` line did not parse" - about a line that parsed, in a
+ * file that is well formed from end to end. A caller reading the message
+ * rather than the code was told its copy was corrupt.
+ */
+TEST(Leap, TooManyRowsIsALimitRatherThanAMalformedFile) {
+  const std::string text = leap_file_of(12);
+  GCHRON_Limits limits{};
+  gchron_limits_default(&limits);
+  limits.max_leap_entries = 4;
+
+  GCHRON_LeapTable * table = nullptr;
+  GCHRON_Error err{};
+  ASSERT_EQ(GCHRON_ERR_LIMIT,
+      gchron_leap_table_parse(text.data(), text.size(), nullptr, &limits,
+          &table, &err));
+  EXPECT_EQ(GCHRON_ERR_LIMIT, err.code);
+  EXPECT_NE(GCHRON_DIAG_LEAP_TABLE_MALFORMED, err.diag);
+  EXPECT_EQ(GCHRON_DIAG_NONE, err.diag);
+  EXPECT_STREQ(gchron_result_string(GCHRON_ERR_LIMIT), err.message);
+  // The offset names the row that went past, not the end of the file.
+  EXPECT_GT(err.offset, 0u);
+  EXPECT_LT(err.offset, text.size());
+}
+
+/** Zero means no limit here, as section 13.2 says it does everywhere. */
+TEST(Leap, AZeroRowCapMeansNoLimitAndNotNoRows) {
+  // More rows than the default allows, so this separates "zero is no limit"
+  // from "zero fell back to the default".
+  const std::string text = leap_file_of(GCHRON_DEFAULT_MAX_LEAP_ENTRIES + 16);
+  GCHRON_Limits limits{};
+  gchron_limits_default(&limits);
+  limits.max_leap_entries = 0;
+
+  GCHRON_LeapTable * table = nullptr;
+  GCHRON_Error err{};
+  ASSERT_EQ(GCHRON_OK,
+      gchron_leap_table_parse(text.data(), text.size(), nullptr, &limits,
+          &table, &err))
+      << gchron_diag_string(err.diag);
+  EXPECT_EQ(GCHRON_DEFAULT_MAX_LEAP_ENTRIES + 16,
+      gchron_leap_table_count(table));
+  gchron_leap_table_destroy(table);
+}
+
+/**
+ * And the default cap is a cap, which nothing watched before.
+ *
+ * Both sides of it: the largest file it accepts, and one row more.
+ */
+TEST(Leap, TheDefaultRowCapIsEnforcedOnBothSidesOfIt) {
+  GCHRON_LeapTable * table = nullptr;
+  {
+    const std::string text = leap_file_of(GCHRON_DEFAULT_MAX_LEAP_ENTRIES);
+    ASSERT_EQ(GCHRON_OK,
+        gchron_leap_table_parse(text.data(), text.size(), nullptr, nullptr,
+            &table, nullptr));
+    EXPECT_EQ(GCHRON_DEFAULT_MAX_LEAP_ENTRIES,
+        gchron_leap_table_count(table));
+    gchron_leap_table_destroy(table);
+    table = nullptr;
+  }
+  {
+    const std::string text = leap_file_of(GCHRON_DEFAULT_MAX_LEAP_ENTRIES + 1);
+    EXPECT_EQ(GCHRON_ERR_LIMIT,
+        gchron_leap_table_parse(text.data(), text.size(), nullptr, nullptr,
+            &table, nullptr));
+    EXPECT_EQ(nullptr, table);
+  }
 }
 
 /**
@@ -607,7 +739,7 @@ TEST_F(LeapFile, ATzdirWithNoLeapSecondsListFallsThroughToTheSystemCopy) {
   GCHRON_LeapTable * from_system = nullptr;
   gchrontest::unset_env("TZDIR");
   ASSERT_EQ(GCHRON_OK,
-      gchron_leap_table_file(nullptr, nullptr, &from_system, nullptr))
+      gchron_leap_table_file(nullptr, nullptr, nullptr, &from_system, nullptr))
       << "no $TZDIR at all did not reach the system copy";
   const size_t expected = gchron_leap_table_count(from_system);
   gchron_leap_table_destroy(from_system);
@@ -616,7 +748,7 @@ TEST_F(LeapFile, ATzdirWithNoLeapSecondsListFallsThroughToTheSystemCopy) {
   gchrontest::set_env("TZDIR", "");
   GCHRON_LeapTable * from_empty = nullptr;
   ASSERT_EQ(GCHRON_OK,
-      gchron_leap_table_file(nullptr, nullptr, &from_empty, nullptr));
+      gchron_leap_table_file(nullptr, nullptr, nullptr, &from_empty, nullptr));
   EXPECT_EQ(expected, gchron_leap_table_count(from_empty));
   gchron_leap_table_destroy(from_empty);
 
@@ -626,7 +758,7 @@ TEST_F(LeapFile, ATzdirWithNoLeapSecondsListFallsThroughToTheSystemCopy) {
   GCHRON_LeapTable * table = nullptr;
   GCHRON_Error err{};
   ASSERT_EQ(GCHRON_OK,
-      gchron_leap_table_file(nullptr, nullptr, &table, &err))
+      gchron_leap_table_file(nullptr, nullptr, nullptr, &table, &err))
       << "the $TZDIR miss did not fall through to the system copy";
   EXPECT_EQ(expected, gchron_leap_table_count(table));
   gchron_leap_table_destroy(table);
@@ -638,7 +770,7 @@ TEST_F(LeapFile, ATzdirWithNoLeapSecondsListFallsThroughToTheSystemCopy) {
       GCHRON_TEST_DATA "/no-such-directory" }) {
     gchrontest::set_env("TZDIR", dir);
     GCHRON_LeapTable * one = nullptr;
-    ASSERT_EQ(GCHRON_OK, gchron_leap_table_file(nullptr, nullptr, &one,
+    ASSERT_EQ(GCHRON_OK, gchron_leap_table_file(nullptr, nullptr, nullptr, &one,
         nullptr)) << dir;
     EXPECT_EQ(expected, gchron_leap_table_count(one)) << dir;
     gchron_leap_table_destroy(one);
@@ -658,7 +790,7 @@ TEST_F(LeapFile, ATzdirCopyThatIsThereIsTheAnswerEvenWhenItIsWrong) {
   GCHRON_LeapTable * table = nullptr;
   GCHRON_Error err{};
   EXPECT_EQ(GCHRON_ERR_FORMAT,
-      gchron_leap_table_file(nullptr, nullptr, &table, &err))
+      gchron_leap_table_file(nullptr, nullptr, nullptr, &table, &err))
       << "a bad copy under $TZDIR was passed over for the system one";
   EXPECT_EQ(nullptr, table);
 }
@@ -682,7 +814,7 @@ TEST_F(LeapFile, ATzdirCopyTooLargeToReadIsAnAnswerRatherThanAFallback) {
   GCHRON_LeapTable * table = nullptr;
   GCHRON_Error err{};
   EXPECT_EQ(GCHRON_ERR_LIMIT,
-      gchron_leap_table_file(nullptr, nullptr, &table, &err))
+      gchron_leap_table_file(nullptr, nullptr, nullptr, &table, &err))
       << "an oversized copy under $TZDIR was passed over for the system one";
   EXPECT_EQ(nullptr, table);
 }
@@ -711,7 +843,7 @@ TEST_F(LeapFile, ATzdirTooLongForTheFilesystemIsAMissLikeAnyOther) {
   GCHRON_LeapTable * from_system = nullptr;
   gchrontest::unset_env("TZDIR");
   ASSERT_EQ(GCHRON_OK,
-      gchron_leap_table_file(nullptr, nullptr, &from_system, nullptr));
+      gchron_leap_table_file(nullptr, nullptr, nullptr, &from_system, nullptr));
   const size_t expected = gchron_leap_table_count(from_system);
   gchron_leap_table_destroy(from_system);
 
@@ -721,7 +853,7 @@ TEST_F(LeapFile, ATzdirTooLongForTheFilesystemIsAMissLikeAnyOther) {
 
   GCHRON_LeapTable * table = nullptr;
   ASSERT_EQ(GCHRON_OK,
-      gchron_leap_table_file(nullptr, nullptr, &table, nullptr))
+      gchron_leap_table_file(nullptr, nullptr, nullptr, &table, nullptr))
       << "an over-long $TZDIR stopped the search instead of missing";
   EXPECT_EQ(expected, gchron_leap_table_count(table));
   gchron_leap_table_destroy(table);
@@ -782,7 +914,7 @@ TEST_F(LeapFile, RunningOutOfMemoryStopsTheSearchRatherThanMovingOn) {
   gchrontest::set_env("TZDIR", "/usr/share/zoneinfo");
   GCHRON_LeapTable * table = nullptr;
   EXPECT_EQ(GCHRON_ERR_OOM,
-      gchron_leap_table_file(nullptr, &refuse_first.allocator, &table,
+      gchron_leap_table_file(nullptr, &refuse_first.allocator, nullptr, &table,
           nullptr))
       << "an allocation failure was answered from the system table";
   EXPECT_EQ(nullptr, table);
@@ -820,7 +952,7 @@ TEST_F(LeapFile, ATzdirCopyThatCannotBeOpenedFallsThroughAsAMissingOneDoes) {
   GCHRON_LeapTable * from_system = nullptr;
   gchrontest::unset_env("TZDIR");
   ASSERT_EQ(GCHRON_OK,
-      gchron_leap_table_file(nullptr, nullptr, &from_system, nullptr));
+      gchron_leap_table_file(nullptr, nullptr, nullptr, &from_system, nullptr));
   const size_t expected = gchron_leap_table_count(from_system);
   gchron_leap_table_destroy(from_system);
 
@@ -829,10 +961,41 @@ TEST_F(LeapFile, ATzdirCopyThatCannotBeOpenedFallsThroughAsAMissingOneDoes) {
   gchrontest::set_env("TZDIR", dir.path().c_str());
 
   GCHRON_LeapTable * table = nullptr;
-  ASSERT_EQ(GCHRON_OK, gchron_leap_table_file(nullptr, nullptr, &table,
+  ASSERT_EQ(GCHRON_OK, gchron_leap_table_file(nullptr, nullptr, nullptr, &table,
       nullptr))
       << "an unreadable copy under $TZDIR stopped the fallback";
   EXPECT_EQ(expected, gchron_leap_table_count(table));
+  gchron_leap_table_destroy(table);
+}
+
+/**
+ * The file reader carries the cap to the parser.
+ *
+ * The parse entry point taking a `GCHRON_Limits` would be of no use to a
+ * caller that reads a path, which is how the table is normally obtained: the
+ * public reader is gchron_leap_table_file(), and a limits argument it
+ * accepted and dropped would be worse than none at all.
+ */
+TEST_F(LeapFile, ACapGivenToTheFileReaderReachesTheParser) {
+  gchrontest::TempDir dir;
+  dir.write("leap-seconds.list", leap_file_of(40));
+  gchrontest::set_env("TZDIR", dir.path().c_str());
+
+  GCHRON_Limits limits{};
+  gchron_limits_default(&limits);
+  limits.max_leap_entries = 8;
+
+  GCHRON_LeapTable * table = nullptr;
+  GCHRON_Error err{};
+  EXPECT_EQ(GCHRON_ERR_LIMIT,
+      gchron_leap_table_file(nullptr, nullptr, &limits, &table, &err))
+      << "the cap did not reach the parser";
+  EXPECT_EQ(nullptr, table);
+
+  // The same file, with no cap named: forty rows is well under the default.
+  ASSERT_EQ(GCHRON_OK,
+      gchron_leap_table_file(nullptr, nullptr, nullptr, &table, nullptr));
+  EXPECT_EQ(40u, gchron_leap_table_count(table));
   gchron_leap_table_destroy(table);
 }
 

@@ -1424,9 +1424,21 @@ the caller on a failing call, and the `CountingAllocator` pattern from
 | `max_leap_entries` | leap table | rows in one `leap-seconds.list` |
 
 Zero means no limit; `gchron_limits_default()` fills them; going past one is
-`ERR_LIMIT`. The parsers, the format compiler and the zone loaders take a
-`GCHRON_Limits`. The leap-table readers do not: they always apply the default
-`max_leap_entries`.
+`ERR_LIMIT`. Every reader in the table takes a `const GCHRON_Limits *`, and
+NULL means the default.
+
+`max_leap_entries` was the exception until 2026-12-22, and it is worth keeping
+the shape of the mistake. The leap-table readers took no limits argument, so
+`gchron_leap_table_parse()` called `gchron_limits_default()` itself and read
+`max_leap_entries` from *that* - a caller tightening the cap changed nothing,
+and there was no argument it could have passed to change it either. The field
+was a constant wearing a struct member's clothes, which is the failure the
+paragraph below is about arriving by a different road: not a limit nothing
+reads, but a limit only its own default reaches. Nothing here enforced it
+against a caller's value, no test watched it fire, and the only sign was the
+sentence in `core.h` saying so. The row that goes past the cap now reports
+`ERR_LIMIT` with no diagnostic rather than `DIAG_LEAP_TABLE_MALFORMED`, which
+claimed a line had not parsed about a line that had.
 
 These nine fields are all that `GCHRON_Limits` carries, because it carries
 only the fields something enforces. A limit nothing reads is a promise nothing keeps, and this

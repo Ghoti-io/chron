@@ -26,7 +26,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   GCHRON_Error err{};
 
   if (gchron_leap_table_parse(reinterpret_cast<const char *>(data), size,
-          nullptr, &table, &err) != GCHRON_OK) {
+          nullptr, nullptr, &table, &err) != GCHRON_OK) {
     // A refusal must say why, and must not have left anything behind.
     assert(table == nullptr);
     assert(err.code != GCHRON_OK);

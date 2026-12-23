@@ -118,14 +118,18 @@ typedef struct GCHRON_LeapTable GCHRON_LeapTable;
  * @param text The file's bytes. Not assumed to be NUL-terminated.
  * @param len Bytes of text.
  * @param allocator NULL means gchron_allocator_default().
+ * @param limits Caps on what the file may contain; only
+ *   GCHRON_Limits::max_leap_entries is read here. NULL means
+ *   gchron_limits_default(), and a zero field means no limit.
  * @param out Receives the table on success; untouched on failure.
  * @param err Receives the failure and its position. May be NULL.
  * @return GCHRON_OK; GCHRON_ERR_FORMAT when the file does not parse;
- *   GCHRON_ERR_LIMIT; GCHRON_ERR_OOM; GCHRON_ERR_INVALID.
+ *   GCHRON_ERR_LIMIT past GCHRON_Limits::max_leap_entries, with the offset of
+ *   the row that went past it; GCHRON_ERR_OOM; GCHRON_ERR_INVALID.
  */
 GCHRON_API GCHRON_Result gchron_leap_table_parse(const char * text, size_t len,
-    const GCHRON_Allocator * allocator, GCHRON_LeapTable ** out,
-    GCHRON_Error * err);
+    const GCHRON_Allocator * allocator, const GCHRON_Limits * limits,
+    GCHRON_LeapTable ** out, GCHRON_Error * err);
 
 /**
  * @brief Read a `leap-seconds.list` from a file.
@@ -133,14 +137,16 @@ GCHRON_API GCHRON_Result gchron_leap_table_parse(const char * text, size_t len,
  * @param path The file. NULL means the platform's usual location, and
  *   `$TZDIR` is honoured exactly as gchron_zonedb_system() honours it.
  * @param allocator NULL means gchron_allocator_default().
+ * @param limits Caps, passed on to gchron_leap_table_parse(). NULL means
+ *   gchron_limits_default().
  * @param out Receives the table on success; untouched on failure.
  * @param err Receives the failure. May be NULL.
  * @return GCHRON_OK; GCHRON_ERR_IO when the file cannot be read;
- *   GCHRON_ERR_FORMAT; GCHRON_ERR_OOM.
+ *   GCHRON_ERR_FORMAT; GCHRON_ERR_LIMIT; GCHRON_ERR_OOM.
  */
 GCHRON_API GCHRON_Result gchron_leap_table_file(const char * path,
-    const GCHRON_Allocator * allocator, GCHRON_LeapTable ** out,
-    GCHRON_Error * err);
+    const GCHRON_Allocator * allocator, const GCHRON_Limits * limits,
+    GCHRON_LeapTable ** out, GCHRON_Error * err);
 
 /**
  * @brief The table compiled into this library.

@@ -121,8 +121,8 @@ static bool at_end_or_comment(const LeapCursor * l) {
 }
 
 GCHRON_Result gchron_leap_table_parse(const char * text, size_t len,
-    const GCHRON_Allocator * allocator, GCHRON_LeapTable ** out,
-    GCHRON_Error * err) {
+    const GCHRON_Allocator * allocator, const GCHRON_Limits * limits,
+    GCHRON_LeapTable ** out, GCHRON_Error * err) {
   GCHRON_Limits defaults;
   GCHRON_LeapEntry * entries = NULL;
   GCHRON_LeapTable * table = NULL;
@@ -141,6 +141,9 @@ GCHRON_Result gchron_leap_table_parse(const char * text, size_t len,
     allocator = gchron_allocator_default();
   }
   gchron_limits_default(&defaults);
+  if (limits == NULL) {
+    limits = &defaults;
+  }
 
   while (pos < len) {
     size_t line_start = pos;
@@ -275,10 +278,22 @@ GCHRON_Result gchron_leap_table_parse(const char * text, size_t len,
               GCHRON_DIAG_LEAP_TABLE_STEP, line_start, 0);
         }
       }
-      if (count >= defaults.max_leap_entries) {
+      /*
+       * The caller's cap, not the default's. This read `defaults` whatever a
+       * caller passed, which it could not have noticed because the function
+       * took no limits at all: the field was documented as a cap on "rows one
+       * `leap-seconds.list` may carry" and was in truth a constant. Zero means
+       * no limit, as section 13.2 says of every field.
+       *
+       * The diagnostic was GCHRON_DIAG_LEAP_TABLE_MALFORMED, which says "a
+       * line did not parse" about a line that parsed perfectly: a caller
+       * reading the message rather than the code was told the file was
+       * corrupt when the file was merely larger than it had allowed.
+       */
+      if (limits->max_leap_entries != 0 && count >= limits->max_leap_entries) {
         gcu_allocator_free(allocator, entries);
-        return gchron_fail(err, GCHRON_ERR_LIMIT,
-            GCHRON_DIAG_LEAP_TABLE_MALFORMED, line_start, 0);
+        return gchron_fail(err, GCHRON_ERR_LIMIT, GCHRON_DIAG_NONE, line_start,
+            0);
       }
 
       if (count == capacity) {
@@ -369,8 +384,8 @@ static char * leap_path_in(const char * dir,
 }
 
 GCHRON_Result gchron_leap_table_file(const char * path,
-    const GCHRON_Allocator * allocator, GCHRON_LeapTable ** out,
-    GCHRON_Error * err) {
+    const GCHRON_Allocator * allocator, const GCHRON_Limits * limits,
+    GCHRON_LeapTable ** out, GCHRON_Error * err) {
   void * data = NULL;
   size_t len = 0;
   GCU_File_Result read;
@@ -470,8 +485,8 @@ GCHRON_Result gchron_leap_table_file(const char * path,
       return gchron_fail(err, GCHRON_ERR_IO, GCHRON_DIAG_NONE, 0, 0);
   }
 
-  result = gchron_leap_table_parse((const char *)data, len, allocator, out,
-      err);
+  result = gchron_leap_table_parse((const char *)data, len, allocator, limits,
+      out, err);
   gcu_file_free(allocator, data);
   return result;
 }

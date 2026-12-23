@@ -192,7 +192,7 @@ TEST_F(LeapSeconds, TheFileOnThisMachineAgreesWithTheBuiltInTable) {
   // prove the data right.
   GCHRON_LeapTable * loaded = nullptr;
   GCHRON_Result result =
-      gchron_leap_table_file(nullptr, nullptr, &loaded, nullptr);
+      gchron_leap_table_file(nullptr, nullptr, nullptr, &loaded, nullptr);
   if (result == GCHRON_ERR_IO) {
     // Counted and reported, never silent: this machine has no copy.
     GTEST_SKIP() << "no leap-seconds.list on this machine; the built-in "
