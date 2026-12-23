@@ -101,9 +101,8 @@ typedef struct GCHRON_LeapEntry {
 /**
  * @brief A parsed leap-second table.
  *
- * Immutable once built, and safe to share across threads (`CONVENTIONS.md`
- * section 5). The caller owns it and frees it with
- * gchron_leap_table_destroy().
+ * Immutable once built, and safe to share across threads. The caller owns it
+ * and frees it with gchron_leap_table_destroy().
  */
 typedef struct GCHRON_LeapTable GCHRON_LeapTable;
 
@@ -304,8 +303,8 @@ GCHRON_API GCHRON_Result gchron_leap_elapsed(const GCHRON_LeapTable * table,
 /**
  * @brief Print what a table holds and where it came from.
  *
- * For the same reason gchron_zonedb_dump() exists: a fallback that cannot be
- * seen is the defect `CONVENTIONS.md` section 1 names.
+ * For the same reason gchron_zonedb_dump() exists: a fallback nobody can see
+ * is a defect.
  *
  * @param table The table. NULL prints a line saying so.
  * @param stream Where to write. NULL means `stdout`.
