@@ -1,46 +1,19 @@
 # Ghoti.io Chron
 
-Instants, civil dates and times, calendars, durations, time zones, and the
-text formats for all of them.
+Dates, times, time zones and durations for C. Read a timestamp, show it in
+another time zone, add a month, find the last Friday, or turn a time from
+Excel, ZIP or Windows into something you can use. When a question has no single
+answer, such as a time that the clocks skipped, Chron says so instead of
+guessing.
 
-## Formats
+It is written in C17, works from C++, and is part of the
+[Ghoti.io suite](https://github.com/Ghoti-io/suite).
 
-This is what the library implements.
+**Contents:** [A first look](#a-first-look) · [Get it](#get-it) · [Which type do I want?](#which-type-do-i-want) · [What's in the box](#whats-in-the-box) · [More examples](#more-examples) · [Good to know](#good-to-know) · [Learn more](#learn-more) · [Platforms](#platforms-and-status) · [Working on Chron](#working-on-chron)
 
-- Civil arithmetic, and the Gregorian, Julian, hybrid and tabular calendars.
-- Instants, offsets and durations.
-- RFC 3339, TOML, RFC 9557 and ISO 8601.
-- ECMAScript's `Date.parse` and `Date` strings.
-- Time zones from TZif and POSIX `TZ`.
-- Formatting through LDML patterns and `strftime`.
+## A first look
 
-## Before you call it
-
-- Terms:
-  - A `GCHRON_Instant` is a point on the timeline (absolute, like a timestamp).
-  - A `GCHRON_DateTime` is a reading on a wall clock. Going from the reading to the instant needs a zone and a policy, because the reading may name no instant, or two.
-- Every policy enum has `REJECT` as its zero value. A zero-initialised options struct refuses the ambiguous case. `NULL` options mean `gchron_parse_options_default()`. The other presets are `gchron_parse_options_json_schema()` and `gchron_parse_options_toml()`.
-- An error carries a static message and a byte offset into the input. Nothing is allocated for it.
-- Dates, calendars, durations, instants and the RFC 3339 and TOML grammars need no zoneinfo file. Named zones do. `make check-layering` fails the build if a header that needs no data file includes one that does.
-
-| Standard | What it means here |
-| --- | --- |
-| RFC 3339 | Parsed and formatted in both directions. |
-| TOML | Local dates and times, through `gchron_parse_options_toml()`. |
-| RFC 9557 | The zoned form. Needs TZif files. |
-| ECMA-262 `Date` | The edition's date-time format, a fixed legacy grammar for `Date.parse`, and the `toString` family. |
-| ISO 8601 | The grammars in [documentation/text-formats.md](documentation/text-formats.md). |
-| LDML patterns, `strftime` | Month and day names, through `format.h`. |
-
-| Type | What it means here |
-| --- | --- |
-| `GCHRON_Instant` | Seconds and nanoseconds since 1970. Every day is 86,400 seconds; leap seconds are not in the count. |
-| `GCHRON_Date`, `GCHRON_Time`, `GCHRON_DateTime` | A civil reading, with no zone. Months are 1–12. Year 0 is 1 BCE. Monday is 1. |
-| `GCHRON_OffsetDateTime` | A civil reading and the offset it was written with. `-00:00` means the offset is unknown, which is a different statement from `Z`. |
-| `GCHRON_Duration` | Calendar units and exact units together. Adding a month to an instant is an error: a month has no length in seconds. |
-| `GCHRON_Interval` | Half-open `[start, end)`. |
-
-## Examples
+This program, `show.c`, reads a timestamp and prints when that is in Tokyo:
 
 ```c
 #include <ghoti.io/chron/chron.h>
@@ -48,152 +21,242 @@ This is what the library implements.
 #include <string.h>
 
 int main(void) {
-  const char * text = "1985-04-12T23:20:50.52Z";
-  GCHRON_OffsetDateTime when;
-  GCHRON_Error error;
+  const char * text = "2026-03-08T18:30:00Z";
+  const char * pattern = "EEEE, d MMMM uuuu 'at' HH:mm";
 
-  if (gchron_parse_rfc3339_date_time(text, strlen(text), NULL, &when, NULL,
+  GCHRON_OffsetDateTime parsed;
+  GCHRON_Error error = {0};
+  if (gchron_parse_rfc3339_date_time(text, strlen(text), NULL, &parsed, NULL,
           &error) != GCHRON_OK) {
     fprintf(stderr, "%s at byte %zu\n", error.message, error.offset);
     return 1;
   }
 
+  GCHRON_ZoneDb * zones = NULL;      // Owns every zone you get from it.
+  const GCHRON_Zone * tokyo = NULL;
+  GCHRON_Format * format = NULL;
   GCHRON_Instant instant;
-  gchron_offset_to_instant(&when, &instant);
-  printf("%lld.%09d\n", (long long)instant.sec, instant.nsec);
-  return 0;
+  GCHRON_ZonedDateTime there;
+  char out[64];
+
+  GCHRON_Result result = gchron_zonedb_default(NULL, NULL, &zones);
+  if (result == GCHRON_OK) {
+    result = gchron_zonedb_zone(zones, "Asia/Tokyo", &tokyo);
+  }
+  if (result == GCHRON_OK) {
+    result = gchron_offset_to_instant(&parsed, &instant);
+  }
+  if (result == GCHRON_OK) {
+    result = gchron_zoned_from_instant(instant, tokyo, &there);
+  }
+  if (result == GCHRON_OK) {
+    result = gchron_format_compile(pattern, strlen(pattern),
+        GCHRON_FORMAT_LDML, NULL, NULL, &format, NULL);
+  }
+  if (result == GCHRON_OK) {
+    size_t length = 0;
+    result = gchron_format_zoned(format, &there, NULL, out, sizeof(out),
+        &length);
+  }
+
+  if (result == GCHRON_OK) {
+    printf("%s\n", out);
+  }
+  else {
+    fprintf(stderr, "%s\n", gchron_result_string(result));
+  }
+
+  gchron_format_destroy(format);
+  gchron_zonedb_destroy(zones);
+  return result == GCHRON_OK ? 0 : 1;
 }
 ```
 
-```
-482196050.520000000
-```
+It prints `Monday, 9 March 2026 at 03:30`.
 
-In a zone, the conversion is the call that can fail. 02:30 on the morning
-the clocks spring forward never happened, and `GCHRON_RESOLVE_REJECT`
-refuses it:
+## Get it
 
-```c
-GCHRON_ZoneDb * db;
-const GCHRON_Zone * zone;
-GCHRON_ZonedDateTime zoned;
-
-gchron_zonedb_default(NULL, NULL, &db);
-gchron_zonedb_zone(db, "America/New_York", &zone);
-
-GCHRON_DateTime civil = { { 2026, 3, 8 }, { 2, 30, 0, 0 } };
-if (gchron_zoned_from_civil(civil, zone, GCHRON_RESOLVE_REJECT, &zoned)
-    == GCHRON_ERR_GAP) {
-  GCHRON_CivilOffsets options;
-  gchron_zone_offsets_for_civil(zone, civil, &options);
-  printf("that reading did not occur; the gap is %d seconds\n",
-      options.gap_seconds);
-}
-
-gchron_zonedb_destroy(db);
-```
-
-```
-that reading did not occur; the gap is 3600 seconds
-```
-
-`GCHRON_RESOLVE_EARLIER`, `LATER` and `COMPATIBLE` are the three ways to ask
-for an answer anyway. `examples/timestamp.c` prints everything the library
-knows about one RFC 3339 timestamp.
-
-## Compile and link
-
-Once the library is installed, pkg-config carries the include path, the
-library, and its dependencies:
+Chron comes with the Ghoti.io suite. Follow the
+[suite's instructions](https://github.com/Ghoti-io/suite) to build and install
+the libraries, then compile your program with:
 
 ```bash
 cc -o show show.c $(pkg-config --cflags --libs ghoti.io-chron-0)
 ```
 
-The module name ends in the major version, `-0` for this release, so two
-majors can be installed side by side. A build made with `make BRANCH=-dev`
-installs `ghoti.io-chron-dev` instead.
+The suite's "Use a library in your program" section covers the setup this
+command needs.
 
-## Building the library
+## Which type do I want?
 
-[cutil](https://github.com/Ghoti-io/cutil) must already be installed where
-pkg-config can see it. A dependency it cannot find is a hard error naming
-the fix.
+| Type | What it holds | Use it for |
+| --- | --- | --- |
+| `GCHRON_Instant` | A moment, the same everywhere: seconds and nanoseconds since 1970 | Logs, "created at", comparing |
+| `GCHRON_Date`, `GCHRON_Time`, `GCHRON_DateTime` | What a calendar and a wall clock show, with no place attached | Birthdays, opening hours |
+| `GCHRON_OffsetDateTime` | A date and time with its offset, such as `-05:00` | What a timestamp says |
+| `GCHRON_ZonedDateTime` | A moment in a named place | Meetings, calendars |
+| `GCHRON_Duration` | An amount of time: "1 month and 3 days" | Adding and subtracting |
 
-```bash
-make
-make test
-sudo make install
+The types are different on purpose. To turn a wall-clock time into a moment you
+must say where the clock is.
+
+## What's in the box
+
+The headers live under `<ghoti.io/chron/...>`.
+[`chron.h`](include/ghoti.io/chron/chron.h) includes them all.
+
+| I want to... | Header |
+| --- | --- |
+| Work with dates: leap years, weekdays, week numbers, "third Tuesday" | [`civil.h`](include/ghoti.io/chron/civil.h) |
+| Add months or days, or find the time between two dates | [`duration.h`](include/ghoti.io/chron/duration.h) |
+| Work with moments and Unix time | [`instant.h`](include/ghoti.io/chron/instant.h) |
+| Find out what time it is, or time something | [`clock.h`](include/ghoti.io/chron/clock.h) |
+| Read and write RFC 3339, ISO 8601 durations and intervals, TOML and YAML dates | [`parse.h`](include/ghoti.io/chron/parse.h) |
+| Look up a time zone and when its clocks change | [`zone.h`](include/ghoti.io/chron/zone.h) |
+| Do arithmetic in a time zone | [`zoned.h`](include/ghoti.io/chron/zoned.h) |
+| Print or read dates with a pattern, `strftime` codes, or HTTP and email dates | [`format.h`](include/ghoti.io/chron/format.h) |
+| Read and write dates the way JavaScript's `Date` does | [`ecmascript.h`](include/ghoti.io/chron/ecmascript.h) |
+| Convert Excel, ZIP, NTP, Windows and other timestamps | [`interop.h`](include/ghoti.io/chron/interop.h) |
+| Use the Julian calendar, or define my own | [`calendar.h`](include/ghoti.io/chron/calendar.h) |
+| Count leap seconds | [`leap.h`](include/ghoti.io/chron/leap.h) |
+
+## More examples
+
+### Add a month
+
+January 31 plus one month has no exact answer. You choose: refuse, or use the
+last day of the month.
+
+```c
+#include <ghoti.io/chron/duration.h>
+#include <stdio.h>
+
+int main(void) {
+  GCHRON_Date start = {.year = 2026, .month = 1, .day = 31};
+  GCHRON_Duration month = {.months = 1};
+  GCHRON_Date due;
+
+  // NULL is the ordinary (Gregorian) calendar.
+  if (gchron_date_add(&start, &month, NULL, GCHRON_OVERFLOW_CONSTRAIN, &due)
+      != GCHRON_OK) {
+    return 1;
+  }
+
+  printf("%d-%02d-%02d\n", (int)due.year, due.month, due.day);
+  return 0;
+}
 ```
 
-From the parent of a suite checkout:
+It prints `2026-02-28`. With `GCHRON_OVERFLOW_REJECT` the call would fail.
+
+### Handle a time that never happened
+
+In New York, the clocks jumped from 02:00 to 03:00 on March 8, 2026.
+
+```c
+#include <ghoti.io/chron/zoned.h>
+#include <stdio.h>
+
+int main(void) {
+  GCHRON_ZoneDb * zones = NULL;
+  const GCHRON_Zone * new_york = NULL;
+  if (gchron_zonedb_default(NULL, NULL, &zones) != GCHRON_OK) {
+    return 1;
+  }
+  if (gchron_zonedb_zone(zones, "America/New_York", &new_york) != GCHRON_OK) {
+    gchron_zonedb_destroy(zones);
+    return 1;
+  }
+
+  GCHRON_DateTime wall = {{2026, 3, 8}, {2, 30, 0, 0}};
+  GCHRON_ZonedDateTime when;
+  GCHRON_Result result =
+      gchron_zoned_from_civil(wall, new_york, GCHRON_RESOLVE_REJECT, &when);
+  if (result == GCHRON_ERR_GAP) {
+    printf("02:30 was skipped\n");
+
+    // Move it forward by the hour that was skipped.
+    GCHRON_DateTime moved;
+    if (gchron_zoned_from_civil(wall, new_york, GCHRON_RESOLVE_COMPATIBLE,
+            &when) == GCHRON_OK
+        && gchron_zoned_to_civil(&when, &moved) == GCHRON_OK) {
+      printf("using %02d:%02d\n", moved.time.hour, moved.time.minute);
+    }
+  }
+
+  gchron_zonedb_destroy(zones);
+  return 0;
+}
+```
+
+It prints `02:30 was skipped`, then `using 03:30`. A time that happens twice, when
+the clocks go back, is `GCHRON_ERR_AMBIGUOUS`.
+
+[`examples/timestamp.c`](examples/timestamp.c) prints everything Chron knows
+about one timestamp.
+
+## Good to know
+
+- **`NULL` options are strict.** A leap second (`23:59:60`) and a fraction finer
+  than a nanosecond are errors until you choose another rule in
+  `GCHRON_ParseOptions`.
+- **The zone database owns its zones.** Create it once, keep it, and destroy it
+  last. Threads can share it.
+- **You supply the output buffer.** If it is too small you get
+  `GCHRON_ERR_LIMIT` and the length the text needs. Headers define the sizes for
+  the standard formats, such as `GCHRON_RFC3339_DATE_TIME_MAX`.
+- **Errors need no freeing.** They carry a message and the position in the text.
+- **Years count from 0 and Monday is day 1.** Year 0 is 1 BCE. Months are 1 to
+  12.
+- **Moments ignore leap seconds,** just as Unix time does: every day is 86,400
+  seconds. Only `leap.h` counts them.
+- **Patterns print English names.** For other languages, supply your own names
+  through `GCHRON_Names`.
+
+## Learn more
+
+- [Text formats](documentation/text-formats.md): exactly what each format
+  accepts and writes
+- [Design](documentation/design.md): how time zones, calendars and durations
+  work here, and why
+
+For the full reference, run `make docs` and open `docs/html/index.html`.
+
+## Platforms and status
+
+Chron has not had its first release, so its API can still change.
+
+| Platform | State |
+| --- | --- |
+| Linux | The main platform, tested with every change |
+| Windows | Has run on Windows 11, built with MinGW; tested less often than Linux. Finding the computer's own time zone has since been rewritten, and that part has only been run under Wine |
+| macOS | Has build support, but no confirmed test results |
+
+Time zones come from the operating system. Chron also carries a copy, which it
+uses where the system has none, as on Windows, or where its own copy is newer.
+
+## Working on Chron
+
+Chron needs [CUtil](https://github.com/Ghoti-io/cutil), for memory allocation,
+locks and files. The suite installs it for you. The build also needs Python 3
+and the system's time zone files, to make the built-in copy. The tests need
+[GoogleTest](https://github.com/google/googletest), and the fuzzers need Clang.
+
+From the directory that holds `suite/` and `libs/`, after a local install:
 
 ```bash
-./suite/install.sh
 export PKG_CONFIG_PATH="$PWD/.local/share/pkgconfig"
 make -C libs/chron test PREFIX="$PWD/.local"
 ```
 
-`make test` is the suite. `make help` lists the rest, including
-`make test-asan` and `make test-valgrind`. The differentials against outside
-implementations are not part of `make test`.
-
-| Target | What it does |
+| Command | What it does |
 | --- | --- |
-| `make examples` | `examples/timestamp.c` |
-| `make fuzz` | The text, arithmetic, duration, TZif and `TZ` harnesses |
-| `make docs` | The Doxygen manual, into `./docs` |
-
-## The API
-
-Everything is prefixed `gchron_` / `GCHRON_`, under `<ghoti.io/chron/...>`.
-`<ghoti.io/chron/chron.h>` is the umbrella.
-
-What each group of headers needs:
-
-| Headers | Holds |
-| --- | --- |
-| `core.h`, `civil.h`, `calendar.h`, `duration.h` | results, dates, times, the Gregorian, Julian, hybrid and tabular calendars, durations. No data file |
-| `instant.h`, `offset.h`, `parse.h` | instants, offsets, RFC 3339 and TOML in both directions. No data file |
-| `zone.h`, `zoned.h` | named zones, gaps and overlaps, RFC 9557. Needs TZif files |
-| `format.h` | LDML patterns, `strftime`, month and day names |
-
-`clock.h` and `interop.h` are the clocks and the foreign representations
-(ASN.1 time, `struct timeval`, Windows `SYSTEMTIME`). `leap.h` is leap
-seconds and TAI; nothing else includes it, so a program that does not
-convert to TAI links none of it.
-
-A calendar is a small public vtable. A calendar with fixed month lengths and
-a cyclic leap rule needs no code, only a filled-in `GCHRON_TabularCalendar`.
-The Gregorian and Julian calendars are closed-form algorithms, and the
-tabular engine is checked against them.
-
-[Formats](#formats) is what is implemented.
-[Before you call it](#before-you-call-it) is what that changes about a call.
-
-## Dependencies
-
-Found through pkg-config, and the installed `.pc` file names it, so a
-program that links `ghoti.io-chron-0` links this too.
-
-- [ghoti.io-cutil](https://github.com/Ghoti-io/cutil) — the allocator.
-
-## Documentation
-
-| Page | What it settles |
-| --- | --- |
-| [documentation/design.md](documentation/design.md) | The design |
-| [documentation/text-formats.md](documentation/text-formats.md) | The grammars |
-
-`make docs` builds the manual.
-
-## Status
-
-The formats above are built. The embedded zone database is generated at
-build time from the machine's zoneinfo tree.
-
-The Windows zone-name mapping is generated and committed. Finding the zone a
-Windows machine is set to has been run under Wine and not yet on Windows.
+| `make test` | Runs the tests |
+| `make test-asan` | Runs them with memory and undefined-behavior checks |
+| `make check-oracles` | Compares the results with ICU, Python and JavaScript engines |
+| `make embed-tzdata` | Rebuilds the built-in time zones from this machine's files |
+| `make fuzz` | Builds and runs the fuzzers |
+| `make help` | Lists everything else |
 
 ## License
 
