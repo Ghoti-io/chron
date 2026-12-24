@@ -1883,8 +1883,17 @@ vectors-jsonschema: ## Rebuild the JSON Schema format vectors (needs the fetched
 		--suite "$(JSON_SCHEMA_SUITE)" \
 		--out tests/data/vectors/parse
 
+# The programs are a target beside the gates, not the recipe of `test`: make does not run the recipe of a target one of
+# whose prerequisites failed, with -k either, so one failing gate used to leave every test program unrun. With `make -k
+# test` the programs now run whatever a gate does, and `test` fails if either does. .WAIT keeps them after the gates under
+# -j; a make older than 4.4 takes it for the empty target it is here.
+.PHONY: run-tests .WAIT
+.WAIT:
+
 test: ## Make and run the unit tests
-test: $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES) $(TEST_GATES)
+test: $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES) $(TEST_GATES) .WAIT run-tests
+
+run-tests: $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES)
 	@#
 	@# `failed` is what makes this a gate, for the reason spelled out on
 	@# test-valgrind: a bare for-loop reports the exit status of its *last*
