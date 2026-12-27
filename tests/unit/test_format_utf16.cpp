@@ -11,6 +11,12 @@
  */
 
 #include <ghoti.io/chron/chron.h>
+#if __has_include(<valgrind/valgrind.h>)
+#include <valgrind/valgrind.h>
+#else
+#define RUNNING_ON_VALGRIND 0
+#endif
+
 #include <gtest/gtest.h>
 #include <cstdio>
 #include <cstring>
@@ -1224,6 +1230,11 @@ size_t stack_used(const std::function<void()> & work) {
 }
 
 TEST(FormatUtf16, TheStackUsedIsWhatTheHeaderSays) {
+  // The measure reads the whole of a stack it painted, which Valgrind reports
+  // as reads below the stack pointer.
+  if (RUNNING_ON_VALGRIND) {
+    GTEST_SKIP() << "stack painting cannot run under Valgrind";
+  }
   gchrontest::ZoneDb db;
   const GCHRON_Zone * zone = nullptr;
   ASSERT_EQ(GCHRON_OK,

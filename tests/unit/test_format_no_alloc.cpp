@@ -10,6 +10,12 @@
  */
 
 #include <ghoti.io/chron/chron.h>
+#if __has_include(<valgrind/valgrind.h>)
+#include <valgrind/valgrind.h>
+#else
+#define RUNNING_ON_VALGRIND 0
+#endif
+
 #include <gtest/gtest.h>
 #include <string>
 
@@ -51,6 +57,10 @@ static size_t allocations = 0;
 namespace {
 
 TEST(FormatNoAlloc, FormattingAPatternAllocatesNothing) {
+  // Valgrind puts its own allocator over the counting one, so nothing is seen.
+  if (RUNNING_ON_VALGRIND) {
+    GTEST_SKIP() << "allocation counting cannot run under Valgrind";
+  }
   gchrontest::ZoneDb db;
   const GCHRON_Zone * zone = nullptr;
   ASSERT_EQ(GCHRON_OK,
