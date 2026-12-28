@@ -589,7 +589,7 @@ TEST(ZoneDb, AnOversizedZoneFileIsNotReadJustToBeRejected) {
   // The largest single allocation made while refusing a zone file of the
   // given size. Returned rather than asserted so the two readings can be
   // compared with each other, which is the whole test.
-  auto peak_refusing = [cap](size_t file_size) {
+  auto peak_refusing = [](size_t file_size) {
     gchrontest::TempDir dir;
     dir.write("Oversized", std::string(file_size, '\0'));
 
@@ -656,7 +656,7 @@ TEST(ZoneDb, AnOversizedZoneFileIsNotReadJustToBeRejected) {
 TEST(ZoneDb, AnOversizedLinkTargetIsNotReadJustToBeRejected) {
   const size_t cap = 4096;
 
-  auto peak_refusing = [cap](size_t file_size) {
+  auto peak_refusing = [](size_t file_size) {
     gchrontest::TempDir dir;
     dir.write("RealZone", std::string(file_size, '\0'));
     /* `L <target> <link name>` - the abbreviated form `tzdata.zi` uses. */

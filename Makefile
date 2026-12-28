@@ -1134,6 +1134,14 @@ check-aliasing: ## Fail if the strict-aliasing warning is no longer armed
 # flags visible on every compile line and no aliasing coverage behind them.
 # That is a true failure and the gate reports it, but the reason is the
 # compiler rather than the flags, so the message names both causes.
+# clang accepts -Wstrict-aliasing and implements nothing, so under clang the
+# planted violation can never be reported and the gate would fail for a reason
+# that says nothing about the code. It is skipped there, by name, and only
+# there: the gcc build is the instrument.
+ifneq ($(findstring clang,$(shell $(CC) --version 2>/dev/null)),)
+check-aliasing: $(LIBVER_GEN)
+	@printf 'check-aliasing: skipped under clang, which does not implement -Wstrict-aliasing; the gcc build is the gate\n'
+else
 check-aliasing: $(LIBVER_GEN)
 	@mkdir -p $(BUILD_DIR)
 	@printf '%s\n' \
@@ -1191,6 +1199,7 @@ check-aliasing: $(LIBVER_GEN)
 		exit 1; \
 	fi
 	@printf "\033[0;32mA planted type-punning violation is still refused by the library's own flags.\033[0m\n"
+endif
 
 # The flag stamps only work on the rules that name one. Nothing in make
 # requires it: a new object rule added without its stamp compiles with
@@ -2198,13 +2207,20 @@ endif
 # ahead of it and every sanitized binary refuses to start, so put the runtime
 # back in front rather than discarding whatever the user had set.
 ASAN_RUNTIME := $(shell $(CC) -print-file-name=libasan.so 2>/dev/null)
+# clang links its ASan runtime into each program, and preloading the file named
+# above (GCC's) beside it stops every one of them: under clang preload nothing.
+ifneq ($(findstring clang,$(shell $(CC) --version 2>/dev/null)),)
+ASAN_PRELOAD_RUNTIME :=
+else
+ASAN_PRELOAD_RUNTIME = $(ASAN_RUNTIME)
+endif
 
 test-asan: ## Build with ASan+UBSan and run the test suite
 test-asan: $(ASAN_TEST_EXECUTABLES)
 	@for test_exe in $(ASAN_TEST_EXECUTABLES); do \
 		test_name=$$(basename $$test_exe $(EXE_EXTENSION)); \
 		printf "\033[0;30;43m\n### Running %s (ASan+UBSan) ###\033[0m\n\n" "$$test_name"; \
-		LD_PRELOAD="$(ASAN_RUNTIME)$${LD_PRELOAD:+:$$LD_PRELOAD}" \
+		LD_PRELOAD="$(ASAN_PRELOAD_RUNTIME)$${LD_PRELOAD:+:$$LD_PRELOAD}" \
 		LD_LIBRARY_PATH="$(ASAN_APP_DIR):$(LIB_INSTALL_PATH)/$(SUITE)" \
 			$$test_exe --gtest_brief=1 || exit 1; \
 	done
