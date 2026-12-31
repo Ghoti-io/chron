@@ -172,10 +172,11 @@ static bool take_change(int64_t local, int count, GCHRON_Instant at,
  *
  * The listed transitions come first. A POSIX rule whose changes cross a new
  * year also changes offset at instants it does not list, so failing that the
- * change is looked for in the offsets themselves.
+ * change is looked for in the offsets themselves: it lies between the two
+ * instants the reading would name under the offset on each side.
  */
 static void find_change(const GCHRON_Zone * zone, int64_t local,
-    int64_t reach, int count, GCHRON_CivilOffsets * out) {
+    int64_t reach, int32_t before, int count, GCHRON_CivilOffsets * out) {
   GCHRON_Instant at;
   GCHRON_Transition next;
   GCHRON_ZoneInfo first;
@@ -198,8 +199,18 @@ static void find_change(const GCHRON_Zone * zone, int64_t local,
     at = next.at;
   }
 
-  low = local - reach;
-  high = local + reach;
+  if (count == 2) {
+    low = out->instants[0].sec;
+    high = out->instants[1].sec;
+  }
+  else {
+    at.sec = local - before;
+    if (gchron_zone_offset_at(zone, at, &info) != GCHRON_OK) {
+      return;
+    }
+    low = local - (before > info.offset_sec ? before : info.offset_sec);
+    high = local - (before > info.offset_sec ? info.offset_sec : before);
+  }
   at.sec = low;
   if (gchron_zone_offset_at(zone, at, &first) != GCHRON_OK) {
     return;
@@ -323,6 +334,7 @@ GCHRON_Result gchron_zone_offsets_for_civil(const GCHRON_Zone * zone,
   int count = 0;
   int index;
   int64_t reach = GCHRON_SECONDS_PER_DAY;
+  int32_t probe_before;
 
   if (zone == NULL || out == NULL) {
     return GCHRON_ERR_INVALID;
@@ -350,6 +362,7 @@ GCHRON_Result gchron_zone_offsets_for_civil(const GCHRON_Zone * zone,
     int32_t probes[2];
     GCHRON_ZoneInfo before_info;
     GCHRON_ZoneInfo after_info;
+    int32_t met;
     int i;
 
     for (;;) {
@@ -364,6 +377,8 @@ GCHRON_Result gchron_zone_offsets_for_civil(const GCHRON_Zone * zone,
       reach = 2 * GCHRON_SECONDS_PER_DAY;
     }
     probes[0] = before_info.offset_sec;
+    met = probes[0];
+    probe_before = probes[0];
     probes[1] = after_info.offset_sec;
 
     for (i = 0; i < 2; ++i) {
@@ -393,6 +408,29 @@ GCHRON_Result gchron_zone_offsets_for_civil(const GCHRON_Zone * zone,
         instants[count] = sec;
         count += 1;
       }
+      else if (i == 0) {
+        met = actual.offset_sec;
+      }
+    }
+
+    /*
+     * Neither probe fits, yet the zone may be on a third offset for a span
+     * that lies wholly between them. A POSIX rule can spell one an hour long.
+     */
+    if (count == 0 && met != probes[0] && met != probes[1]) {
+      GCHRON_Instant candidate;
+      GCHRON_ZoneInfo actual;
+
+      candidate.nsec = 0;
+      if (!gchron_sub_i64(local, met, &candidate.sec)
+          || gchron_zone_offset_at(zone, candidate, &actual) != GCHRON_OK) {
+        return GCHRON_ERR_RANGE;
+      }
+      if (actual.offset_sec == met) {
+        candidates[0] = actual;
+        instants[0] = candidate.sec;
+        count = 1;
+      }
     }
   }
 
@@ -419,7 +457,7 @@ GCHRON_Result gchron_zone_offsets_for_civil(const GCHRON_Zone * zone,
      * is what GCHRON_RESOLVE_COMPATIBLE pushes a reading forward by, and what
      * a calendar interface wants to say out loud.
      */
-    find_change(zone, local, reach, count, out);
+    find_change(zone, local, reach, probe_before, count, out);
   }
   return GCHRON_OK;
 }

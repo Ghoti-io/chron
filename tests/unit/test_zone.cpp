@@ -1251,6 +1251,8 @@ TEST(PosixGap, ASkippedReadingResolvesNearItself) {
     {"AAA0BBB,M1.1.0/-167,M6.1.0", 2023, 1, 1, 0},
     {"AAA0BBB,J1/-24,J180", 2023, 1, 1, 0},
     {"AAA-24BBB,M3.2.0,M11.1.0", 2023, 3, 12, 2},
+    // Daylight time for one hour at New Year, between the two probes.
+    {"gAAA2BBB,M1.1.0/-167,0", 1970, 1, 1, 0},
   };
   for (const Case & c : cases) {
     GCHRON_ZoneDb * db = nullptr;
@@ -1276,4 +1278,20 @@ TEST(PosixGap, ASkippedReadingResolvesNearItself) {
     EXPECT_LT(std::llabs(got.instant.sec - naive.sec), 2 * 86400) << c.rule;
     gchron_zonedb_destroy(db);
   }
+}
+
+TEST(PosixGap, AYearRoundsOverASkippedNewYear) {
+  GCHRON_ZoneDb * db = nullptr;
+  ASSERT_EQ(GCHRON_OK, gchron_zonedb_embedded(nullptr, nullptr, &db));
+  const GCHRON_Zone * z = nullptr;
+  ASSERT_EQ(GCHRON_OK,
+      gchron_zonedb_posix(db, "gAAA2BBB,M1.1.0/-167,0", &z));
+  const GCHRON_Instant at = {17462787, 0};
+  GCHRON_ZonedDateTime in{};
+  ASSERT_EQ(GCHRON_OK, gchron_zoned_from_instant(at, z, &in));
+  GCHRON_ZonedDateTime got{};
+  ASSERT_EQ(GCHRON_OK, gchron_zoned_round(&in, GCHRON_UNIT_YEAR, 1,
+      GCHRON_ROUND_TRUNCATE, GCHRON_RESOLVE_LATER, &got));
+  EXPECT_EQ(7200, got.instant.sec);
+  gchron_zonedb_destroy(db);
 }
