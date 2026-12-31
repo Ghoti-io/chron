@@ -126,6 +126,24 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
     }
   }
 
+  // Rounding to an exact unit moves a duration by less than that unit, on
+  // either side of zero.
+  {
+    GCHRON_Duration d{};
+    d.seconds = bytes.take<int32_t>();
+    d.nsec = static_cast<int32_t>(bytes.take<uint32_t>() % 1000000000u);
+    for (int mode = 1; mode <= GCHRON_ROUND_HALF_EVEN; ++mode) {
+      GCHRON_Duration rounded{};
+      if (gchron_duration_round(&d, GCHRON_UNIT_SECOND,
+              static_cast<GCHRON_Rounding>(mode), nullptr, nullptr, &rounded)
+          == GCHRON_OK) {
+        const int64_t back = rounded.hours * 3600 + rounded.minutes * 60
+            + rounded.seconds;
+        assert(back == d.seconds || back == d.seconds + (d.nsec != 0));
+      }
+    }
+  }
+
   // And an arbitrary duration applied to an arbitrary date-time.
   {
     GCHRON_Duration arbitrary{};

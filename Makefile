@@ -2318,11 +2318,12 @@ $(eval $(call fuzz-rule,fuzz_scan,scan))
 $(eval $(call fuzz-rule,fuzz_zonedir,zonedir))
 $(eval $(call fuzz-rule,fuzz_textfmt,textfmt))
 $(eval $(call fuzz-rule,fuzz_ecmascript,ecmascript))
+$(eval $(call fuzz-rule,fuzz_interop,interop))
 
 fuzz: ## Build and run every fuzzer for $(FUZZ_TIME) seconds each
 fuzz: fuzz-run-parse fuzz-run-arith fuzz-run-tzif fuzz-run-posix_tz \
 	fuzz-run-duration fuzz-run-format fuzz-run-leap fuzz-run-scan \
-	fuzz-run-zonedir fuzz-run-textfmt fuzz-run-ecmascript
+	fuzz-run-zonedir fuzz-run-textfmt fuzz-run-ecmascript fuzz-run-interop
 
 fuzz-clean: ## Remove the fuzz build (keeps the corpus)
 	-@rm -rf $(FUZZ_DIR)

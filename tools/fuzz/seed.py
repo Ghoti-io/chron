@@ -480,6 +480,24 @@ def seed_zonedir():
     return out
 
 
+def seed_interop():
+    # The first byte selects parsers, numbers or rounding.
+    out = reset("interop")
+    texts = [b"R3/2026-01-01T00:00:00Z/P1M", b"P1D/2026-01-01T00:00:00Z",
+             b"Sun, 06 Nov 1994 08:49:37 GMT",
+             b"Sunday, 06-Nov-94 08:49:37 GMT", b"Sun Nov  6 08:49:37 1994",
+             b"Fri, 21 Nov 1997 09:55:06 -0600 (a (nested) comment)",
+             b"261231235959Z", b"20261231235959.5+0130",
+             b"2026:12:31 23:59:59"]
+    for text in texts:
+        write(out, b"\x00" + text)
+    write(out, b"\x01" + bytes(range(64)))
+    for rule in (b"EST5EDT,M3.2.0,M11.1.0", b"AAA-24BBB,M3.2.0,M11.1.0",
+                 b"AAA0BBB,M1.1.0/-167,M6.1.0"):
+        write(out, b"\x02\x04\x03" + (1730611830).to_bytes(4, "little") + rule)
+    return out
+
+
 def main():
     prune = "--prune" in sys.argv[1:]
     unknown = [a for a in sys.argv[1:] if a != "--prune"]
@@ -498,9 +516,10 @@ def main():
     textfmt = seed_textfmt()
     zonedir = seed_zonedir()
     ecmascript = seed_ecmascript()
+    interop = seed_interop()
     total_kept = 0
     for path in (parse, arith, tzif, posix, duration, fmt, leap, scan,
-                 textfmt, zonedir, ecmascript):
+                 textfmt, zonedir, ecmascript, interop):
         written, kept = sweep(path, prune)
         total_kept += kept
         note = ""

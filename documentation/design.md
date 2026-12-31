@@ -1306,7 +1306,8 @@ property tests over random inputs:
 footer grammar), `fuzz_parse.cpp` (every text grammar, the first byte
 selecting which), `fuzz_ecmascript.cpp` (`Date.parse` over bytes and UTF-16,
 which must agree, and the written forms read back), `fuzz_format.cpp` (the pattern compiler and the formatter
-against it), `fuzz_duration.cpp`, and `fuzz_arith.cpp` (random operation
+against it), `fuzz_duration.cpp`, `fuzz_interop.cpp` (intervals, HTTP and mail
+dates, other systems' timestamps, and rounding in a zone), and `fuzz_arith.cpp` (random operation
 sequences, for UBSan). Corpora are seeded from the vectors.
 
 ### 12.3 The gates are themselves tested
