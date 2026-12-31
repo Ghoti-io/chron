@@ -39,6 +39,11 @@
  * thread.c and in text's yaml/stream.c.
  */
 #define _POSIX_C_SOURCE 200809L
+/*
+ * Without this a 32-bit build's readdir() and stat() fail with EOVERFLOW on a
+ * filesystem whose inode numbers pass 32 bits, and the directory lists empty.
+ */
+#define _FILE_OFFSET_BITS 64
 
 #include <ghoti.io/chron/core.h>
 #include <ghoti.io/chron/macros.h>

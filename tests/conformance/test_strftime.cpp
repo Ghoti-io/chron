@@ -405,6 +405,9 @@ TEST(Strftime, EveryDayOfEightyYearsAgreesWithGlibc) {
  * The sweep above starts at 1960 and never reaches these years.
  */
 TEST(Strftime, TheYearWidthBelowOneThousandIsADeliberateDeviation) {
+  if (sizeof(std::time_t) < 8) {
+    GTEST_SKIP() << "a 32-bit time_t cannot name these years to glibc";
+  }
   struct Case {
     int32_t year;
     const char * pattern;
