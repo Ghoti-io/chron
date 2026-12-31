@@ -533,7 +533,15 @@ static GCHRON_Result round_boundary(const GCHRON_ZonedDateTime * in,
     }
     return gchron_zoned_from_instant(options.instants[index], in->zone, out);
   }
-  return gchron_zoned_from_civil(civil, in->zone, resolve, out);
+  result = gchron_zoned_from_civil(civil, in->zone, resolve, out);
+  /* A skipped start pushed forward by the length of the gap can pass the
+   * value, when the gap began before the boundary. The unit then starts where
+   * the gap ends. */
+  if (result == GCHRON_OK && options.count == 0 && !upper
+      && gchron_instant_compare(&out->instant, &in->instant) > 0) {
+    return gchron_zoned_from_instant(options.transition, in->zone, out);
+  }
+  return result;
 }
 
 /** Nanoseconds from @p from to @p to, refusing anything that will not fit. */
@@ -637,13 +645,13 @@ GCHRON_Result gchron_zoned_round(const GCHRON_ZonedDateTime * in,
   if (result != GCHRON_OK) {
     return result;
   }
-  if (whole <= 0 || frac >= whole) {
+  if (frac < 0 || whole <= 0 || frac >= whole) {
     /*
-     * The value is not inside the span its own floor named. Nothing in a sane
-     * zone does this; it would mean the two boundaries resolved across each
-     * other, and guessing which one was meant is worse than saying so.
+     * The value is outside the unit its own reading names. A zone whose clock
+     * jumps back and forth within hours can do that, and then there is no
+     * pair of boundaries to place it between.
      */
-    return GCHRON_ERR_INTERNAL;
+    return GCHRON_ERR_UNSUPPORTED;
   }
   result = local_bucket(&lower_civil, smallest, increment, &bucket);
   if (result != GCHRON_OK) {

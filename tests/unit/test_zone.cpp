@@ -1323,3 +1323,22 @@ TEST(PosixGap, AReadingsOwnOffsetIsAmongItsCandidates) {
   }
   gchron_zonedb_destroy(db);
 }
+
+// A gap that starts before midnight and ends after it. Midnight pushed forward
+// by the whole gap would be later than 00:35, which is in that day.
+TEST(PosixGap, ADayStartsWhereAGapAcrossMidnightEnds) {
+  GCHRON_ZoneDb * db = nullptr;
+  ASSERT_EQ(GCHRON_OK, gchron_zonedb_embedded(nullptr, nullptr, &db));
+  const GCHRON_Zone * z = nullptr;
+  ASSERT_EQ(GCHRON_OK,
+      gchron_zonedb_posix(db, "EST5EDT,M3.2.0/23:30,M11.1.0", &z));
+  GCHRON_ZonedDateTime in{};
+  ASSERT_EQ(GCHRON_OK, gchron_zoned_from_civil(
+      gchrontest::datetime(2026, 3, 9, 0, 35, 0), z, GCHRON_RESOLVE_REJECT,
+      &in));
+  GCHRON_ZonedDateTime got{};
+  ASSERT_EQ(GCHRON_OK, gchron_zoned_round(&in, GCHRON_UNIT_DAY, 1,
+      GCHRON_ROUND_FLOOR, GCHRON_RESOLVE_COMPATIBLE, &got));
+  EXPECT_EQ(in.instant.sec - 5 * 60, got.instant.sec);
+  gchron_zonedb_destroy(db);
+}

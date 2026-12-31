@@ -196,7 +196,10 @@ GCHRON_API GCHRON_Result gchron_zoned_start_of_day(
  * @param out Receives the value on success; untouched on failure.
  * @return GCHRON_OK; GCHRON_ERR_INVALID; GCHRON_ERR_GAP or
  *   GCHRON_ERR_AMBIGUOUS when a boundary needs @p resolve and it refuses;
- *   GCHRON_ERR_RANGE on overflow or under GCHRON_ROUND_REJECT.
+ *   GCHRON_ERR_RANGE on overflow or under GCHRON_ROUND_REJECT;
+ *   GCHRON_ERR_UNSUPPORTED when the zone's clock jumps back and forth so that
+ *   @p in lies outside the unit its own reading names, which takes a contrived
+ *   TZ rule.
  */
 GCHRON_API GCHRON_Result gchron_zoned_round(const GCHRON_ZonedDateTime * in,
     GCHRON_Unit smallest, int64_t increment, GCHRON_Rounding mode,
