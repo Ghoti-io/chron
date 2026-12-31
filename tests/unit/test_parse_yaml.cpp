@@ -479,3 +479,15 @@ int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+TEST(ParseYaml, TheInfoSaysWhetherTheOffsetWasZ) {
+  for (const char * text : {"2001-12-14T21:59:43Z",
+           "2001-12-14T21:59:43+00:00"}) {
+    GCHRON_YamlValue value{};
+    GCHRON_ParseInfo info{};
+    ASSERT_EQ(GCHRON_OK, gchron_parse_yaml_timestamp(text, std::strlen(text),
+        nullptr, &value, &info, nullptr));
+    EXPECT_EQ(value.offset_is_z, info.offset_is_z) << text;
+    EXPECT_EQ(std::strchr(text, 'Z') != nullptr, info.offset_is_z) << text;
+  }
+}

@@ -548,17 +548,10 @@ GCHRON_Result gchron_parse_iso8601_interval(const char * text, size_t len,
   memset(&spec, 0, sizeof spec);
   /* The halves are held to the limit where they are parsed, and the repeat
    * count is not one of them. */
-  {
-    GCHRON_Limits defaults;
-    const GCHRON_Limits * limits = opts != NULL ? opts->limits : NULL;
-    if (limits == NULL) {
-      gchron_limits_default(&defaults);
-      limits = &defaults;
-    }
-    if (limits->max_parse_length != 0 && len > limits->max_parse_length) {
-      return gchron_fail(err, GCHRON_ERR_LIMIT, GCHRON_DIAG_INPUT_TOO_LONG,
-          limits->max_parse_length, 0);
-    }
+  result = gchron_check_parse_length(opts != NULL ? opts->limits : NULL, len,
+      err);
+  if (result != GCHRON_OK) {
+    return result;
   }
 
   /*

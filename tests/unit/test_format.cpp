@@ -1212,3 +1212,13 @@ TEST(Format, ARefusalPartWayThroughAGrowingCompileLeavesNothingBehind) {
 
   EXPECT_EQ(expected, with_long_pattern(pattern.c_str(), odt));
 }
+
+TEST(FormatBound, AZoneNameAsLongAsAnyFitsTheBound) {
+  GCHRON_Format * format = nullptr;
+  ASSERT_EQ(GCHRON_OK, gchron_format_compile("VV", 2, GCHRON_FORMAT_LDML,
+      nullptr, nullptr, &format, nullptr));
+  size_t bound = 0;
+  ASSERT_EQ(GCHRON_OK, gchron_format_max_length(format, &bound));
+  EXPECT_GT(bound, (size_t)GCHRON_ZONE_ID_MAX);
+  gchron_format_destroy(format);
+}

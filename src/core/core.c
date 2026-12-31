@@ -218,6 +218,21 @@ void gchron_limits_default(GCHRON_Limits * limits) {
   limits->max_leap_entries = GCHRON_DEFAULT_MAX_LEAP_ENTRIES;
 }
 
+GCHRON_Result gchron_check_parse_length(const GCHRON_Limits * limits,
+    size_t len, GCHRON_Error * err) {
+  GCHRON_Limits defaults;
+
+  if (limits == NULL) {
+    gchron_limits_default(&defaults);
+    limits = &defaults;
+  }
+  if (limits->max_parse_length != 0 && len > limits->max_parse_length) {
+    return gchron_fail(err, GCHRON_ERR_LIMIT, GCHRON_DIAG_INPUT_TOO_LONG,
+        limits->max_parse_length, 0);
+  }
+  return GCHRON_OK;
+}
+
 GCHRON_Result gchron_fail(GCHRON_Error * error, GCHRON_Result code,
     GCHRON_Diag diag, size_t offset, size_t length) {
   if (error != NULL) {

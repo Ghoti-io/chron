@@ -533,6 +533,7 @@ GCHRON_Result gchron_parse_yaml_timestamp(const char * text, size_t len,
     info->fraction_truncated = parts.truncated;
     info->fraction_digits = parts.digits;
     info->offset_unknown = value.offset_unknown;
+    info->offset_is_z = value.offset_is_z;
   }
   return GCHRON_OK;
 }

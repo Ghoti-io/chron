@@ -163,6 +163,9 @@ GCHRON_Result gchron_interop_from_tm(const struct tm * value,
   if (year < GCHRON_YEAR_MIN || year > GCHRON_YEAR_MAX) {
     return GCHRON_ERR_RANGE;
   }
+  if (value->tm_sec > 61) {
+    return GCHRON_ERR_INVALID;
+  }
   result = gchron_date_create((int32_t)year, value->tm_mon + 1,
       value->tm_mday, &out->date);
   if (result != GCHRON_OK) {

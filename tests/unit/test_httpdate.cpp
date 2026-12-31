@@ -135,6 +135,53 @@ TEST(HttpDate, MalformedInputIsRefused) {
 /*
  * RFC 5322 section 3.3's own example, and section 4.3's obsolete forms.
  */
+TEST(HttpDate, ALeapSecondIsReadAndNothingPastIt) {
+  GCHRON_FixedClock clock;
+  GCHRON_Instant now = {1700000000, 0};
+  ASSERT_EQ(GCHRON_OK, gchron_clock_fixed(now, &clock));
+  GCHRON_OffsetDateTime odt{};
+  for (const char * text : {"Sun, 06 Nov 1994 08:49:60 GMT",
+           "21 Nov 1997 09:55:60 +0000"}) {
+    const bool http = text[0] == 'S';
+    const size_t length = std::strlen(text);
+    ASSERT_EQ(GCHRON_OK, http
+        ? gchron_parse_http_date(text, length, &clock.clock, nullptr, &odt,
+            nullptr, nullptr)
+        : gchron_parse_rfc5322(text, length, nullptr, nullptr, &odt, nullptr,
+            nullptr))
+        << text;
+    EXPECT_EQ(59, odt.civil.time.second) << text;
+  }
+  const char * http = "Sun, 06 Nov 1994 08:49:61 GMT";
+  EXPECT_NE(GCHRON_OK, gchron_parse_http_date(http, std::strlen(http),
+      &clock.clock, nullptr, &odt, nullptr, nullptr));
+  const char * mail = "21 Nov 1997 09:55:99 +0000";
+  EXPECT_NE(GCHRON_OK, gchron_parse_rfc5322(mail, std::strlen(mail), nullptr,
+      nullptr, &odt, nullptr, nullptr));
+}
+
+TEST(HttpDate, InputPastTheLengthLimitIsRefused) {
+  const std::string text = "Sun," + std::string(5000, ' ')
+      + "06 Nov 1994 08:49:37 GMT";
+  GCHRON_OffsetDateTime odt{};
+  GCHRON_Error err{};
+  EXPECT_EQ(GCHRON_ERR_LIMIT, gchron_parse_http_date(text.data(),
+      text.size(), nullptr, nullptr, &odt, nullptr, &err));
+  EXPECT_EQ(GCHRON_DIAG_INPUT_TOO_LONG, err.diag);
+  EXPECT_EQ(GCHRON_ERR_LIMIT, gchron_parse_rfc5322(text.data(), text.size(),
+      nullptr, nullptr, &odt, nullptr, nullptr));
+}
+
+TEST(Rfc5322, ACommentThatNeverClosesIsRefused) {
+  for (const char * text : {"21 Nov 1997 09:55:06 +0000 (unclosed",
+           "21 Nov 1997 09:55:06 +0000 (outer (inner)"}) {
+    GCHRON_OffsetDateTime odt{};
+    EXPECT_NE(GCHRON_OK, gchron_parse_rfc5322(text, std::strlen(text),
+        nullptr, nullptr, &odt, nullptr, nullptr))
+        << text;
+  }
+}
+
 TEST(Rfc5322, TheRfcsOwnExamplesParse) {
   GCHRON_FixedClock clock = now_2026();
   GCHRON_OffsetDateTime odt{};

@@ -439,3 +439,9 @@ TEST_F(Ixdtf, AZoneTheDatabaseDoesNotHaveSaysSo) {
     EXPECT_GT(err.offset, 0u) << c.why;
   }
 }
+
+TEST_F(Ixdtf, ANulInsideAnOffsetAnnotationDoesNotHideWhatFollows) {
+  const std::string text("2024-01-01T00:00:00+05:30[+05:30\0junk]", 38);
+  GCHRON_ZonedDateTime zoned{};
+  EXPECT_EQ(GCHRON_ERR_FORMAT, parse(text, &zoned));
+}

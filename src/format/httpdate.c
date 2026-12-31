@@ -64,6 +64,7 @@ typedef struct Cursor {
   const char * text;
   size_t len;
   size_t pos;
+  bool open_comment; /**< The input ended inside a `(`. */
 } Cursor;
 
 static bool at_end(const Cursor * c) {
@@ -170,7 +171,7 @@ static bool take_time(Cursor * c, GCHRON_Time * out) {
     return false;
   }
   c->pos += 1;
-  if (!take_digits(c, 2, &second)) {
+  if (!take_digits(c, 2, &second) || second > 60) {
     return false;
   }
   /* A leap second in an HTTP header is not a thing anybody sends, and
@@ -236,13 +237,20 @@ GCHRON_Result gchron_parse_http_date(const char * text, size_t len,
 
   gchron_error_clear(err);
   gchron_parse_info_clear(info);
-  (void)opts;
   if (text == NULL || out == NULL) {
     return gchron_fail(err, GCHRON_ERR_INVALID, GCHRON_DIAG_NONE, 0, 0);
+  }
+  {
+    GCHRON_Result limit = gchron_check_parse_length(
+        opts != NULL ? opts->limits : NULL, len, err);
+    if (limit != GCHRON_OK) {
+      return limit;
+    }
   }
   c.text = text;
   c.len = len;
   c.pos = 0;
+  c.open_comment = false;
 
   /* 1. IMF-fixdate: `Sun, 06 Nov 1994 08:49:37 GMT`. What a sender must
    *    produce, and what a recipient sees almost always. */
@@ -401,6 +409,9 @@ static void skip_cfws(Cursor * c) {
         }
         c->pos += 1;
       }
+      if (depth != 0) {
+        c->open_comment = true;
+      }
       continue;
     }
     return;
@@ -436,13 +447,20 @@ GCHRON_Result gchron_parse_rfc5322(const char * text, size_t len,
 
   gchron_error_clear(err);
   gchron_parse_info_clear(info);
-  (void)opts;
   if (text == NULL || out == NULL) {
     return gchron_fail(err, GCHRON_ERR_INVALID, GCHRON_DIAG_NONE, 0, 0);
+  }
+  {
+    GCHRON_Result limit = gchron_check_parse_length(
+        opts != NULL ? opts->limits : NULL, len, err);
+    if (limit != GCHRON_OK) {
+      return limit;
+    }
   }
   c.text = text;
   c.len = len;
   c.pos = 0;
+  c.open_comment = false;
 
   skip_cfws(&c);
   /* The day name is optional in the grammar, and is advisory when present -
@@ -558,6 +576,10 @@ GCHRON_Result gchron_parse_rfc5322(const char * text, size_t len,
   }
 
   skip_cfws(&c);
+  if (c.open_comment) {
+    return gchron_fail(err, GCHRON_ERR_FORMAT, GCHRON_DIAG_UNEXPECTED_END,
+        len, 0);
+  }
   if (c.pos != c.len) {
     return gchron_fail(err, GCHRON_ERR_FORMAT,
         GCHRON_DIAG_TRAILING_CHARACTERS, c.pos, c.len - c.pos);

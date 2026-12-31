@@ -995,3 +995,14 @@ TEST(InteropCocoa, TheEarliestInstantStillHasANumber) {
   ASSERT_EQ(GCHRON_OK, gchron_interop_to_cocoa(&at, &value));
   EXPECT_LT(value, -9.2e18);
 }
+
+TEST(InteropTm, ASecondNoStructTmHoldsIsRefused) {
+  struct tm parts{};
+  parts.tm_year = 100;
+  parts.tm_mday = 1;
+  parts.tm_sec = 61;
+  GCHRON_DateTime out{};
+  EXPECT_EQ(GCHRON_OK, gchron_interop_from_tm(&parts, &out));
+  parts.tm_sec = 62;
+  EXPECT_EQ(GCHRON_ERR_INVALID, gchron_interop_from_tm(&parts, &out));
+}

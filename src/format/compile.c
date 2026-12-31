@@ -528,7 +528,7 @@ static size_t item_bound(const GCHRON_FormatItem * item) {
     case GCHRON_ITEM_MONTH: case GCHRON_ITEM_WEEKDAY:
     case GCHRON_ITEM_WEEKDAY_LOCAL: return 32;
     case GCHRON_ITEM_ZONE_ABBREV: return 40;
-    case GCHRON_ITEM_ZONE_ID: return 64;
+    case GCHRON_ITEM_ZONE_ID: return GCHRON_ZONE_ID_MAX;
     case GCHRON_ITEM_ZONE_GENERIC: case GCHRON_ITEM_ZONE_SHORT_ID:
     case GCHRON_ITEM_ZONE_CITY: case GCHRON_ITEM_ZONE_LOCATION:
       return 40;

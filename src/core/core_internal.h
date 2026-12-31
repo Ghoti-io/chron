@@ -222,6 +222,14 @@ static inline int64_t gchron_floor_mod(int64_t a, int64_t b) {
 GCHRON_Result gchron_fail(GCHRON_Error * error, GCHRON_Result code,
     GCHRON_Diag diag, size_t offset, size_t length);
 
+/**
+ * Refuse input longer than GCHRON_Limits::max_parse_length.
+ *
+ * @param limits The caller's limits, or NULL for the defaults.
+ */
+GCHRON_Result gchron_check_parse_length(const GCHRON_Limits * limits,
+    size_t len, GCHRON_Error * err);
+
 #ifdef __cplusplus
 }
 #endif

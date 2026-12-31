@@ -272,7 +272,10 @@ GCHRON_Result gchron_parse_rfc9557(const char * text, size_t len,
         /* `[-05:00]` or `[Z]`: a fixed-offset zone rather than a name. */
         GCHRON_OffsetTime probe;
         char buffer[16];
-        if (annotation.value_length + 1 > sizeof(buffer)) {
+        /* A NUL would end the copy below early and hide what follows. */
+        if (annotation.value_length + 1 > sizeof(buffer)
+            || memchr(annotation.value, '\0', annotation.value_length)
+                != NULL) {
           return gchron_fail(err, GCHRON_ERR_FORMAT,
               GCHRON_DIAG_ANNOTATION_VALUE, annotation.at,
               annotation.value_length);
