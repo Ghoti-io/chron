@@ -348,6 +348,27 @@ static GCHRON_Result civil_difference(const GCHRON_DateTime * from,
   return GCHRON_OK;
 }
 
+/**
+ * civil_difference() as one nanosecond count, for distances no longer than a
+ * calendar unit.
+ */
+static GCHRON_Result civil_distance_nanos(const GCHRON_DateTime * from,
+    const GCHRON_DateTime * to, const GCHRON_Calendar * calendar,
+    int64_t * out) {
+  int64_t seconds;
+  int32_t nanos;
+  GCHRON_Result result = civil_difference(from, to, calendar, &seconds,
+      &nanos);
+  if (result != GCHRON_OK) {
+    return result;
+  }
+  if (!gchron_mul_i64(seconds, GCHRON_NANOS_PER_SECOND, out)
+      || !gchron_add_i64(*out, nanos, out)) {
+    return GCHRON_ERR_RANGE;
+  }
+  return GCHRON_OK;
+}
+
 /** Which way, and whether at all, one civil date-time differs from another. */
 static GCHRON_Result civil_direction(const GCHRON_DateTime * from,
     const GCHRON_DateTime * to, const GCHRON_Calendar * calendar,
@@ -779,6 +800,7 @@ GCHRON_Result gchron_duration_round(const GCHRON_Duration * d,
       int64_t to_target;
       int64_t to_upper;
       int64_t sign;
+      int64_t count;
 
       result = gchron_datetime_add(relative_to, d, calendar,
           GCHRON_OVERFLOW_CONSTRAIN, &target);
@@ -810,14 +832,9 @@ GCHRON_Result gchron_duration_round(const GCHRON_Duration * d,
       if (result != GCHRON_OK) {
         return result;
       }
-      {
-        int32_t spare;
-        result = civil_difference(&lower, &target, calendar, &to_target,
-            &spare);
-        if (result != GCHRON_OK) {
-          return result;
-        }
-        (void)spare;
+      result = civil_distance_nanos(&lower, &target, calendar, &to_target);
+      if (result != GCHRON_OK) {
+        return result;
       }
       if (to_target == 0) {
         return GCHRON_OK; /* Already exact. */
@@ -829,24 +846,19 @@ GCHRON_Result gchron_duration_round(const GCHRON_Duration * d,
       sign = to_target < 0 ? -1 : 1;
       next = *out;
       switch (smallest_unit) {
-        case GCHRON_UNIT_YEAR: next.years += sign; break;
-        case GCHRON_UNIT_MONTH: next.months += sign; break;
-        case GCHRON_UNIT_WEEK: next.weeks += sign; break;
-        default: next.days += sign; break;
+        case GCHRON_UNIT_YEAR: next.years += sign; count = out->years; break;
+        case GCHRON_UNIT_MONTH: next.months += sign; count = out->months; break;
+        case GCHRON_UNIT_WEEK: next.weeks += sign; count = out->weeks; break;
+        default: next.days += sign; count = out->days; break;
       }
       result = gchron_datetime_add(relative_to, &next, calendar,
           GCHRON_OVERFLOW_CONSTRAIN, &upper);
       if (result != GCHRON_OK) {
         return result;
       }
-      {
-        int32_t spare;
-        result = civil_difference(&lower, &upper, calendar, &to_upper,
-            &spare);
-        if (result != GCHRON_OK) {
-          return result;
-        }
-        (void)spare;
+      result = civil_distance_nanos(&lower, &upper, calendar, &to_upper);
+      if (result != GCHRON_OK) {
+        return result;
       }
       if (to_upper == 0) {
         /* The next mark is the same instant - a month-end clamp collapsed it.
@@ -855,14 +867,32 @@ GCHRON_Result gchron_duration_round(const GCHRON_Duration * d,
       }
 
       {
-        /* round_quotient() answers "which of the two marks" once the distance
-         * to the target is expressed as a fraction of the distance between
-         * them. Reusing it keeps one rounding rule rather than two. */
-        int64_t choice = 0;
-        if (!round_quotient(to_target, to_upper, rounding, &choice)) {
-          return GCHRON_ERR_RANGE;
+        /*
+         * The two marks, told to the shared rule in timeline order. For a
+         * negative duration the one further from zero is the lower of the
+         * two, so the distance above it is what is left after the target's,
+         * and "up" means back toward zero.
+         */
+        const bool negative = sign < 0;
+        const int64_t length = to_upper < 0 ? -to_upper : to_upper;
+        const int64_t reach = to_target < 0 ? -to_target : to_target;
+        bool away;
+
+        if (reach >= length) {
+          away = true;
         }
-        if (choice != 0) {
+        else {
+          bool ok = false;
+          const int64_t lower_count = negative ? count - 1 : count;
+          const bool up = gchron_round_moves_up(
+              negative ? length - reach : reach, length, negative,
+              (lower_count % 2) == 0, rounding, &ok);
+          if (!ok) {
+            return gchron_round_refusal(rounding);
+          }
+          away = negative ? !up : up;
+        }
+        if (away) {
           *out = next;
         }
       }
@@ -891,7 +921,7 @@ GCHRON_Result gchron_duration_round(const GCHRON_Duration * d,
   if (!gchron_mul_i64(rounded, scale, &nanos)) {
     return GCHRON_ERR_RANGE;
   }
-  split_exact(nanos / GCHRON_NANOS_PER_SECOND,
+  split_exact(gchron_floor_div(nanos, GCHRON_NANOS_PER_SECOND),
       (int32_t)gchron_floor_mod(nanos, GCHRON_NANOS_PER_SECOND),
       GCHRON_UNIT_HOUR, out);
   return GCHRON_OK;

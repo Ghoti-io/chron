@@ -344,6 +344,64 @@ TEST(DurationMath, RoundingToACalendarUnitUsesThatUnitsActualLength) {
           GCHRON_ROUND_HALF_EXPAND, nullptr, nullptr, &out));
 }
 
+TEST(DurationMath, RoundingANegativeFractionKeepsItsSeconds) {
+  GCHRON_Duration d{};  // -1.5 s
+  d.seconds = -2;
+  d.nsec = 500000000;
+  for (GCHRON_Rounding mode : {GCHRON_ROUND_REJECT, GCHRON_ROUND_TRUNCATE,
+           GCHRON_ROUND_FLOOR, GCHRON_ROUND_CEIL, GCHRON_ROUND_HALF_EXPAND,
+           GCHRON_ROUND_HALF_EVEN}) {
+    GCHRON_Duration out{};
+    ASSERT_EQ(GCHRON_OK,
+        gchron_duration_round(&d, GCHRON_UNIT_MILLISECOND, mode, nullptr,
+            nullptr, &out));
+    EXPECT_EQ(-2, out.seconds) << "mode " << mode;
+    EXPECT_EQ(500000000, out.nsec) << "mode " << mode;
+  }
+}
+
+TEST(DurationMath, RoundingToDaysGoesTheRightWayOnBothSidesOfZero) {
+  GCHRON_DateTime from = gchrontest::datetime(2024, 6, 15, 0, 0, 0);
+  auto round = [&](int days_in, int hours, GCHRON_Rounding mode) {
+    GCHRON_Duration d{};
+    d.days = days_in;
+    d.hours = hours;
+    GCHRON_Duration out{};
+    EXPECT_EQ(GCHRON_OK,
+        gchron_duration_round(&d, GCHRON_UNIT_DAY, mode, &from, nullptr,
+            &out));
+    return out.days;
+  };
+  EXPECT_EQ(-1, round(-1, -1, GCHRON_ROUND_HALF_EXPAND));
+  EXPECT_EQ(-1, round(-1, -1, GCHRON_ROUND_HALF_EVEN));
+  EXPECT_EQ(-2, round(-1, -13, GCHRON_ROUND_HALF_EXPAND));
+  EXPECT_EQ(-2, round(-1, -1, GCHRON_ROUND_FLOOR));
+  EXPECT_EQ(-1, round(-1, -1, GCHRON_ROUND_CEIL));
+  EXPECT_EQ(-1, round(-1, -1, GCHRON_ROUND_TRUNCATE));
+  // A tie: away from zero, or to the even count.
+  EXPECT_EQ(-2, round(-1, -12, GCHRON_ROUND_HALF_EXPAND));
+  EXPECT_EQ(2, round(1, 12, GCHRON_ROUND_HALF_EXPAND));
+  EXPECT_EQ(2, round(1, 12, GCHRON_ROUND_HALF_EVEN));
+  EXPECT_EQ(2, round(2, 12, GCHRON_ROUND_HALF_EVEN));
+  EXPECT_EQ(-2, round(-1, -12, GCHRON_ROUND_HALF_EVEN));
+  EXPECT_EQ(-2, round(-2, -12, GCHRON_ROUND_HALF_EVEN));
+}
+
+TEST(DurationMath, AFractionOfASecondCountsWhenRoundingToDays) {
+  GCHRON_DateTime from = gchrontest::datetime(2024, 6, 15, 0, 0, 0);
+  GCHRON_Duration d{};
+  d.days = 1;
+  d.nsec = 500000000;
+  GCHRON_Duration out{};
+  ASSERT_EQ(GCHRON_OK,
+      gchron_duration_round(&d, GCHRON_UNIT_DAY, GCHRON_ROUND_CEIL, &from,
+          nullptr, &out));
+  EXPECT_EQ(2, out.days);
+  EXPECT_EQ(GCHRON_ERR_RANGE,
+      gchron_duration_round(&d, GCHRON_UNIT_DAY, GCHRON_ROUND_REJECT, &from,
+          nullptr, &out));
+}
+
 TEST(DurationMath, ArithmeticWorksInTheJulianCalendarToo) {
   const GCHRON_Calendar * julian = gchron_calendar_julian();
   // Julian 1700 is a leap year; Gregorian 1700 is not, so the same addition
