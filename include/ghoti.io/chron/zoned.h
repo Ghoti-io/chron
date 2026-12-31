@@ -189,7 +189,10 @@ GCHRON_API GCHRON_Result gchron_zoned_start_of_day(
  *   no 00:00 - and then the first instant of that day is the one after the
  *   gap, which is what GCHRON_RESOLVE_LATER gives. The zero value refuses
  *   both, so a caller who did not think about it is told rather than guessed
- *   at.
+ *   at. For a unit shorter than a day, a boundary that happens twice is
+ *   taken on the same side of the change as @p in, which needs no policy: the
+ *   value already says which pass it is in. A boundary is never taken on the
+ *   far side of @p in.
  * @param out Receives the value on success; untouched on failure.
  * @return GCHRON_OK; GCHRON_ERR_INVALID; GCHRON_ERR_GAP or
  *   GCHRON_ERR_AMBIGUOUS when a boundary needs @p resolve and it refuses;

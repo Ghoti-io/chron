@@ -1199,6 +1199,34 @@ TEST_F(ZonedRound, IsIdempotentAcrossATransition) {
   }
 }
 
+// 2024-11-03 in New York: 01:30:30 happens at 05:30:30Z and again an hour
+// later. Each pass rounds within itself.
+TEST_F(ZonedRound, TheRepeatedHourRoundsOnTheSideTheValueIsOn) {
+  const int64_t first = 1730611830;
+  for (int pass = 0; pass < 2; ++pass) {
+    GCHRON_Instant at = {first + 3600 * pass, 0};
+    GCHRON_ZonedDateTime in{};
+    ASSERT_EQ(GCHRON_OK,
+        gchron_zoned_from_instant(at, zone("America/New_York"), &in));
+    for (int resolve = GCHRON_RESOLVE_REJECT;
+         resolve <= GCHRON_RESOLVE_COMPATIBLE; ++resolve) {
+      GCHRON_ZonedDateTime got{};
+      ASSERT_EQ(GCHRON_OK,
+          gchron_zoned_round(&in, GCHRON_UNIT_SECOND, 1,
+              GCHRON_ROUND_HALF_EXPAND,
+              static_cast<GCHRON_Resolve>(resolve), &got))
+          << pass << " " << resolve;
+      EXPECT_EQ(at.sec, got.instant.sec) << pass << " " << resolve;
+      ASSERT_EQ(GCHRON_OK,
+          gchron_zoned_round(&in, GCHRON_UNIT_MINUTE, 1,
+              GCHRON_ROUND_HALF_EXPAND,
+              static_cast<GCHRON_Resolve>(resolve), &got))
+          << pass << " " << resolve;
+      EXPECT_EQ(at.sec + 30, got.instant.sec) << pass << " " << resolve;
+    }
+  }
+}
+
 TEST_F(ZonedRound, RejectsNullAndInvalidInput) {
   const GCHRON_ZonedDateTime in = At("Europe/Paris", 2026, 9, 23, 0, 0, 0);
   GCHRON_ZonedDateTime got{};

@@ -493,6 +493,49 @@ static GCHRON_Result local_bucket(const GCHRON_DateTime * boundary,
   }
 }
 
+/**
+ * One of the two boundaries gchron_zoned_round() places a value between.
+ *
+ * A boundary that happens twice is not a question for @p resolve when the unit
+ * is shorter than a day: the value being rounded already says which pass of the
+ * repeated hour it is in. And neither boundary may end up on the wrong side of
+ * the value, whatever @p resolve prefers - a repeated midnight taken late
+ * would otherwise start a day after some of its own instants.
+ */
+static GCHRON_Result round_boundary(const GCHRON_ZonedDateTime * in,
+    GCHRON_DateTime civil, GCHRON_Unit smallest, GCHRON_Resolve resolve,
+    bool upper, GCHRON_ZonedDateTime * out) {
+  GCHRON_CivilOffsets options;
+  GCHRON_Result result = gchron_zone_offsets_for_civil(in->zone, civil,
+      &options);
+  if (result != GCHRON_OK) {
+    return result;
+  }
+  if (options.count == 2) {
+    int index = -1;
+    if (smallest < GCHRON_UNIT_DAY) {
+      for (int i = 0; i < 2; ++i) {
+        if (options.options[i].offset_sec == in->offset_sec) {
+          index = i;
+        }
+      }
+    }
+    if (index < 0) {
+      if (resolve == GCHRON_RESOLVE_REJECT) {
+        return GCHRON_ERR_AMBIGUOUS;
+      }
+      index = resolve == GCHRON_RESOLVE_LATER ? 1 : 0;
+    }
+    const int order = gchron_instant_compare(&options.instants[index],
+        &in->instant);
+    if (upper ? order <= 0 : order > 0) {
+      index = upper ? 1 : 0;
+    }
+    return gchron_zoned_from_instant(options.instants[index], in->zone, out);
+  }
+  return gchron_zoned_from_civil(civil, in->zone, resolve, out);
+}
+
 /** Nanoseconds from @p from to @p to, refusing anything that will not fit. */
 static GCHRON_Result instant_gap_nanos(GCHRON_Instant from, GCHRON_Instant to,
     int64_t * out) {
@@ -568,11 +611,11 @@ GCHRON_Result gchron_zoned_round(const GCHRON_ZonedDateTime * in,
    * happens twice. That is what the GCHRON_Resolve parameter is for, and why
    * this function can fail where gchron_instant_round() cannot.
    */
-  result = gchron_zoned_from_civil(lower_civil, in->zone, resolve, &lower);
+  result = round_boundary(in, lower_civil, smallest, resolve, false, &lower);
   if (result != GCHRON_OK) {
     return result;
   }
-  result = gchron_zoned_from_civil(upper_civil, in->zone, resolve, &upper);
+  result = round_boundary(in, upper_civil, smallest, resolve, true, &upper);
   if (result != GCHRON_OK) {
     return result;
   }
