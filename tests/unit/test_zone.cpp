@@ -96,9 +96,35 @@ TEST_F(Zones, AnIdentifierThatCouldEscapeTheDirectoryIsRefused) {
   EXPECT_EQ(GCHRON_ERR_INVALID, gchron_zonedb_zone(db_, "Europe/Paris/", &z));
   EXPECT_EQ(GCHRON_ERR_INVALID, gchron_zonedb_zone(db_, "", &z));
   EXPECT_EQ(GCHRON_ERR_INVALID, gchron_zonedb_zone(db_, "Europe\\Paris", &z));
+  // Not an escape, but a second spelling of one file, and there is no end to
+  // them: each would take another place in the cache.
+  EXPECT_EQ(GCHRON_ERR_INVALID, gchron_zonedb_zone(db_, "Europe/./Paris", &z));
+  EXPECT_EQ(GCHRON_ERR_INVALID, gchron_zonedb_zone(db_, "Europe/Paris/.", &z));
   // A well-formed identifier that simply is not there is a different answer.
   EXPECT_EQ(GCHRON_ERR_UNSUPPORTED,
       gchron_zonedb_zone(db_, "Europe/Atlantis", &z));
+}
+
+// A document chooses its own offset. Were each one counted, a stream of them
+// would leave every named zone not yet loaded refused for good.
+TEST(ZoneCache, FixedOffsetsDoNotUseUpTheZoneLimit) {
+  GCHRON_Limits limits;
+  gchron_limits_default(&limits);
+  limits.max_zones = 2;
+  GCHRON_ZoneDb * db = nullptr;
+  ASSERT_EQ(GCHRON_OK, gchron_zonedb_embedded(nullptr, &limits, &db));
+
+  const GCHRON_Zone * z = nullptr;
+  ASSERT_EQ(GCHRON_OK, gchron_zonedb_zone(db, "Europe/Paris", &z));
+  for (int minute = -100; minute <= 100; ++minute) {
+    ASSERT_EQ(GCHRON_OK, gchron_zonedb_fixed(db, minute * 60, &z)) << minute;
+  }
+  EXPECT_EQ(GCHRON_OK, gchron_zonedb_zone(db, "Asia/Tokyo", &z));
+  // The limit still holds for named zones.
+  EXPECT_EQ(GCHRON_ERR_LIMIT,
+      gchron_zonedb_zone(db, "America/New_York", &z));
+  EXPECT_EQ(GCHRON_OK, gchron_zonedb_fixed(db, 3600, &z));
+  gchron_zonedb_destroy(db);
 }
 
 /*

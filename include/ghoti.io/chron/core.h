@@ -257,7 +257,8 @@ typedef struct GCHRON_Limits {
   size_t max_tzdata_bytes; ///< Largest `tzdata.zi` the zone database will read.
   size_t max_transitions;  ///< Transition records in one zone.
   size_t max_zone_types;   ///< Local-time types in one zone.
-  size_t max_zones;        ///< Zones one database will load and cache.
+  size_t max_zones;        ///< Zones one database will load and cache,
+                           ///< fixed offsets not counted.
   size_t max_format_length;///< Bytes of pattern the compiler will read.
   size_t max_format_items; ///< Items one compiled pattern may hold.
   size_t max_leap_entries; ///< Rows one `leap-seconds.list` may carry.

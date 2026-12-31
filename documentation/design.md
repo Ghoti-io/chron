@@ -1417,7 +1417,7 @@ the caller on a failing call, and the `CountingAllocator` pattern from
 | `max_tzdata_bytes` | zone database | size of `tzdata.zi` |
 | `max_transitions` | TZif reader | transition records in one zone |
 | `max_zone_types` | TZif reader | local-time types in one zone |
-| `max_zones` | database | zones loaded and cached |
+| `max_zones` | database | zones loaded and cached; fixed offsets are not counted |
 | `max_parse_length` | date and time parsers | bytes of input, or UTF-16 code units |
 | `max_format_length` | format compiler | bytes of pattern, or UTF-16 code units |
 | `max_format_items` | format compiler | compiled items |

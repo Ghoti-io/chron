@@ -81,6 +81,7 @@ struct GCHRON_ZoneDb {
   CacheEntry * entries;
   size_t entry_count;
   size_t entry_capacity;
+  size_t fixed_count;      /**< Fixed offsets among them; see cache_add(). */
 
   char ** ids;             /**< Lazily built by gchron_zonedb_list(). */
   size_t id_count;
@@ -154,6 +155,13 @@ bool gchron_zone_id_is_safe(const char * id) {
       return false;
     }
     if (c == '.' && i + 1 < length && id[i + 1] == '.') {
+      return false;
+    }
+    /* A `.` component names the same file again, so `Europe/./Paris` would be
+     * a second cache entry for one zone - and `Europe/././Paris` a third,
+     * without end. */
+    if (c == '.' && i > 0 && id[i - 1] == '/'
+        && (i + 1 == length || id[i + 1] == '/')) {
       return false;
     }
   }
@@ -412,10 +420,18 @@ static GCHRON_Zone * cache_find(GCHRON_ZoneDb * db, const char * key) {
   return NULL;
 }
 
-/** Add a zone to the cache, which takes ownership. The caller holds the lock. */
+/**
+ * Add a zone to the cache, which takes ownership. The caller holds the lock.
+ *
+ * @p fixed_offset zones do not count against `max_zones`. A document chooses
+ * them (`+05:45`), so counting them would let one spend the whole allowance
+ * and leave every named zone not yet cached refused for good. There are few
+ * enough offsets to need no cap of their own.
+ */
 static GCHRON_Result cache_add(GCHRON_ZoneDb * db, const char * key,
-    GCHRON_Zone * zone) {
-  if (db->limits.max_zones != 0 && db->entry_count >= db->limits.max_zones) {
+    GCHRON_Zone * zone, bool fixed_offset) {
+  if (!fixed_offset && db->limits.max_zones != 0
+      && db->entry_count - db->fixed_count >= db->limits.max_zones) {
     return GCHRON_ERR_LIMIT;
   }
   if (db->entry_count == db->entry_capacity) {
@@ -440,6 +456,9 @@ static GCHRON_Result cache_add(GCHRON_ZoneDb * db, const char * key,
   }
   db->entries[db->entry_count].zone = zone;
   db->entry_count += 1;
+  if (fixed_offset) {
+    db->fixed_count += 1;
+  }
   return GCHRON_OK;
 }
 
@@ -638,7 +657,7 @@ GCHRON_Result gchron_zonedb_memory(const void * blob, size_t len,
     return GCHRON_ERR_OOM;
   }
   zone->canonical_id = zone->id;
-  result = cache_add(db, id, zone);
+  result = cache_add(db, id, zone, false);
   if (result != GCHRON_OK) {
     gchron_zone_free(zone);
     gchron_zonedb_destroy(db);
@@ -1018,7 +1037,7 @@ GCHRON_Result gchron_zonedb_zone(GCHRON_ZoneDb * db, const char * id,
     }
   }
 
-  result = cache_add(db, id, zone);
+  result = cache_add(db, id, zone, false);
   if (result != GCHRON_OK) {
     gchron_zone_free(zone);
     db_unlock(db);
@@ -1144,7 +1163,7 @@ GCHRON_Result gchron_zonedb_fixed(GCHRON_ZoneDb * db, int32_t offset_sec,
       return GCHRON_ERR_OOM;
     }
   }
-  result = cache_add(db, key, zone);
+  result = cache_add(db, key, zone, true);
   if (result != GCHRON_OK) {
     gchron_zone_free(zone);
     db_unlock(db);
@@ -1212,7 +1231,7 @@ GCHRON_Result gchron_zonedb_posix(GCHRON_ZoneDb * db, const char * rule,
   }
   if (result == GCHRON_OK) {
     db_lock(db);
-    result = cache_add(db, key, zone);
+    result = cache_add(db, key, zone, false);
     db_unlock(db);
     if (result != GCHRON_OK) {
       gchron_zone_free(zone);
@@ -1293,7 +1312,7 @@ GCHRON_Result gchron_zonedb_intern(GCHRON_ZoneDb * db, const char * key,
     *out = existing;
     return GCHRON_OK;
   }
-  result = cache_add(db, key, zone);
+  result = cache_add(db, key, zone, false);
   db_unlock(db);
   if (result != GCHRON_OK) {
     return result;
