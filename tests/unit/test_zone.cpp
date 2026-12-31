@@ -1342,3 +1342,57 @@ TEST(PosixGap, ADayStartsWhereAGapAcrossMidnightEnds) {
   EXPECT_EQ(in.instant.sec - 5 * 60, got.instant.sec);
   gchron_zonedb_destroy(db);
 }
+
+// Between two listed changes the offset holds, including for rules that change
+// at a new year, which is not one of the two dates they name.
+TEST(PosixGap, EveryChangeOfOffsetIsListed) {
+  GCHRON_ZoneDb * db = nullptr;
+  ASSERT_EQ(GCHRON_OK, gchron_zonedb_embedded(nullptr, nullptr, &db));
+  const char * rules[] = {"gAAA2BBB,M1.1.0/-167,0", "EST0EDT,0,0/0",
+      "EST5EDT,M1.1.0/-167,M12.5.0/167", "EST5EDT,J365/167,J1/-167",
+      "EST5EDT,0/0,J365/25", "EST5EDT,J60,59", "EST5EDT,M3.2.0,M11.1.0",
+      "AEST-10AEDT,M10.1.0,M4.1.0/3"};
+  const int64_t from = 1'700'000'000;
+  const int64_t until = from + 9LL * 366 * 86400;
+  for (const char * text : rules) {
+    const GCHRON_Zone * z = nullptr;
+    ASSERT_EQ(GCHRON_OK, gchron_zonedb_posix(db, text, &z)) << text;
+    int64_t at = from;
+    int64_t listed = 0;
+    bool any = false;
+    GCHRON_Transition change{};
+    for (int64_t t = from; t < until; t += 1800) {
+      GCHRON_ZoneInfo here{};
+      GCHRON_ZoneInfo there{};
+      ASSERT_EQ(GCHRON_OK, gchron_zone_offset_at(z, {t, 0}, &here));
+      ASSERT_EQ(GCHRON_OK, gchron_zone_offset_at(z, {t + 1800, 0}, &there));
+      if (here.offset_sec == there.offset_sec) {
+        continue;
+      }
+      ASSERT_EQ(GCHRON_OK,
+          gchron_zone_next_transition(z, {at, 0}, &change)) << text << t;
+      // A listed change of name alone is not one of offset.
+      while (change.before.offset_sec == change.after.offset_sec) {
+        ASSERT_EQ(GCHRON_OK,
+            gchron_zone_next_transition(z, change.at, &change)) << text;
+      }
+      ASSERT_GT(change.at.sec, t) << text;
+      ASSERT_LE(change.at.sec, t + 1800) << text;
+      at = change.at.sec;
+      if (any) {
+        GCHRON_Transition back{};
+        ASSERT_EQ(GCHRON_OK,
+            gchron_zone_prev_transition(z, {at - 1, 0}, &back)) << text;
+        ASSERT_GE(back.at.sec, listed) << text << t;
+      }
+      listed = at;
+      any = true;
+    }
+    if (any) {
+      ASSERT_EQ(GCHRON_OK,
+          gchron_zone_next_transition(z, {at, 0}, &change)) << text;
+      EXPECT_GE(change.at.sec, until) << text;
+    }
+  }
+  gchron_zonedb_destroy(db);
+}

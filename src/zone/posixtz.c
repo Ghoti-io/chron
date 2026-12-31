@@ -563,49 +563,49 @@ GCHRON_Result gchron_posixtz_offset_at(const GCHRON_PosixTz * rule,
 }
 
 /**
- * Collect a year's two transitions in chronological order.
- *
- * A rule may name two changeovers that land on the **same instant**, and then
- * the daylight-saving span is empty and nothing ever changes.
- * `BST5CDT,M1.1.0/0,M1.1.0/1` is such a rule - daylight saving would begin at
- * midnight on the first Sunday of January and end an hour later by the clock
- * that is by then an hour fast, which is the same moment - and
- * `tests/fuzz/fuzz_posix_tz.cpp` found it.
- *
- * It matters because `in_dst_span()` already answers "no" for an empty span,
- * so a transition search that reported the pair anyway would contradict the
- * offset lookup sitting beside it: one would say the zone changes to daylight
- * saving at that instant and the other would say it never does. Reporting no
- * transition is the answer that agrees with both.
- *
- * @param out_at Receives the two instants, earliest first.
- * @param out_to_dst Receives, for each, whether it turns daylight saving on.
- * @return `true` when both could be computed **and** they differ.
+ * How far to look for a change before concluding there is none. A rule can
+ * change only in leap years, and those are up to eight years apart.
  */
-static bool ordered_transitions(const GCHRON_PosixTz * rule, int32_t year,
-    int64_t out_at[2], bool out_to_dst[2]) {
-  int64_t start;
-  int64_t end;
+#define SEARCH_YEARS 9
 
-  if (!year_transitions(rule, year, &start, &end)) {
-    return false;
+/**
+ * The instants of one year at which a rule's offset can change, ascending.
+ *
+ * gchron_posixtz_offset_at() reads the rule afresh for each year, so these are
+ * the year's own first instant and whichever of its two changeovers fall
+ * inside it. A rule that crosses a new year really does change at the first of
+ * those: `EST5EDT,M1.1.0/-167,0` among them. A changeover outside its own year
+ * is never consulted, so it changes nothing.
+ *
+ * @return How many of @p out are filled in; 0 when the year cannot be labelled.
+ */
+static int year_candidates(const GCHRON_PosixTz * rule, int32_t year,
+    int64_t out[3]) {
+  static const GCHRON_TzRuleDate new_year = {.kind = GCHRON_TZRULE_ZERO};
+  int64_t first;
+  int64_t next;
+  int64_t change[2];
+  int count = 1;
+  int i;
+
+  if (!rule_instant(&new_year, year, rule->std_offset, &first)
+      || !rule_instant(&new_year, year + 1, rule->std_offset, &next)
+      || !year_transitions(rule, year, &change[0], &change[1])) {
+    return 0;
   }
-  if (start == end) {
-    return false;
+  if (change[1] < change[0]) {
+    const int64_t swap = change[0];
+    change[0] = change[1];
+    change[1] = swap;
   }
-  if (start < end) {
-    out_at[0] = start;
-    out_to_dst[0] = true;
-    out_at[1] = end;
-    out_to_dst[1] = false;
+  out[0] = first;
+  for (i = 0; i < 2; ++i) {
+    if (change[i] > first && change[i] < next) {
+      out[count] = change[i];
+      count += 1;
+    }
   }
-  else {
-    out_at[0] = end;
-    out_to_dst[0] = false;
-    out_at[1] = start;
-    out_to_dst[1] = true;
-  }
-  return true;
+  return count;
 }
 
 /**
@@ -674,26 +674,17 @@ GCHRON_Result gchron_posixtz_next_transition(const GCHRON_PosixTz * rule,
     return GCHRON_ERR_RANGE;
   }
 
-  /*
-   * A transition time may be a week either side of the day its rule names, so
-   * the answer for an instant in the last days of a year can belong to the
-   * year before or after. Three years is more than that slack needs.
-   */
-  for (offset = -1; offset <= 1; ++offset) {
-    int64_t at[2];
-    bool to_dst[2];
+  for (offset = 0; offset <= SEARCH_YEARS; ++offset) {
+    int64_t at[3];
+    int count;
     int i;
 
-    if (year > GCHRON_YEAR_MAX - 1 || year < GCHRON_YEAR_MIN + 1) {
+    if (year + offset > GCHRON_YEAR_MAX - 1
+        || year + offset < GCHRON_YEAR_MIN + 1) {
       return GCHRON_ERR_RANGE;
     }
-    if (!ordered_transitions(rule, year + offset, at, to_dst)) {
-      /* Either the year cannot be labelled, or the rule's two changeovers
-       * coincide and it has no daylight-saving span at all. Both mean there
-       * is no transition here to report. */
-      continue;
-    }
-    for (i = 0; i < 2; ++i) {
+    count = year_candidates(rule, year + offset, at);
+    for (i = 0; i < count; ++i) {
       if (at[i] > after && describe(rule, at[i], out_before, out_after)) {
         if (out_at != NULL) {
           *out_at = at[i];
@@ -701,7 +692,6 @@ GCHRON_Result gchron_posixtz_next_transition(const GCHRON_PosixTz * rule,
         return GCHRON_OK;
       }
     }
-    (void)to_dst;
   }
   return GCHRON_ERR_UNSUPPORTED;
 }
@@ -722,18 +712,17 @@ GCHRON_Result gchron_posixtz_prev_transition(const GCHRON_PosixTz * rule,
     return GCHRON_ERR_RANGE;
   }
 
-  for (offset = 1; offset >= -1; --offset) {
-    int64_t at[2];
-    bool to_dst[2];
+  for (offset = 0; offset <= SEARCH_YEARS; ++offset) {
+    int64_t at[3];
+    int count;
     int i;
 
-    if (year > GCHRON_YEAR_MAX - 1 || year < GCHRON_YEAR_MIN + 1) {
+    if (year - offset > GCHRON_YEAR_MAX - 1
+        || year - offset < GCHRON_YEAR_MIN + 1) {
       return GCHRON_ERR_RANGE;
     }
-    if (!ordered_transitions(rule, year + offset, at, to_dst)) {
-      continue;
-    }
-    for (i = 1; i >= 0; --i) {
+    count = year_candidates(rule, year - offset, at);
+    for (i = count - 1; i >= 0; --i) {
       if (at[i] <= before && describe(rule, at[i], out_before, out_after)) {
         if (out_at != NULL) {
           *out_at = at[i];
@@ -741,7 +730,6 @@ GCHRON_Result gchron_posixtz_prev_transition(const GCHRON_PosixTz * rule,
         return GCHRON_OK;
       }
     }
-    (void)to_dst;
   }
   return GCHRON_ERR_UNSUPPORTED;
 }

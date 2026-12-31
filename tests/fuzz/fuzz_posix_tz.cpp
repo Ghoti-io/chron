@@ -93,6 +93,19 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
         assert(after.offset_sec == forward.after.offset_sec);
       }
 
+      // Nothing changes unannounced on the way there.
+      const int64_t span = forward.at.sec - 1 - instant.sec;
+      for (int step = 1; step <= 64 && span > 0; ++step) {
+        GCHRON_Instant between{};
+        GCHRON_ZoneInfo there{};
+        if (gchron_instant_create(instant.sec + span / 64 * step, 0, &between)
+                == GCHRON_OK
+            && gchron_zone_offset_at(zone, between, &there) == GCHRON_OK) {
+          assert(there.offset_sec == info.offset_sec);
+          assert(there.is_dst == info.is_dst);
+        }
+      }
+
       // Walking back from a transition lands on that same transition.
       GCHRON_Transition backward{};
       if (gchron_zone_prev_transition(zone, forward.at, &backward)

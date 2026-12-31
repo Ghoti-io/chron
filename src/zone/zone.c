@@ -170,8 +170,8 @@ static bool take_change(int64_t local, int count, GCHRON_Instant at,
 /**
  * Find the change of offset behind a gap or an overlap.
  *
- * The listed transitions come first. A POSIX rule whose changes cross a new
- * year also changes offset at instants it does not list, so failing that the
+ * The listed transitions come first. A TZif file whose footer disagrees with
+ * its own table changes offset where neither lists it, so failing that the
  * change is looked for in the offsets themselves: it lies between the two
  * instants the reading would name under the offset on each side.
  */
