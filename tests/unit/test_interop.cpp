@@ -988,3 +988,10 @@ TEST(SystemTime, FieldsThatAreNotADateAreRefused) {
   EXPECT_EQ(GCHRON_OK, gchron_interop_from_systemtime(2024, 2, 29, 0, 0, 0, 0,
       &dt));
 }
+
+TEST(InteropCocoa, TheEarliestInstantStillHasANumber) {
+  GCHRON_Instant at = {INT64_MIN, 0};
+  double value = 0;
+  ASSERT_EQ(GCHRON_OK, gchron_interop_to_cocoa(&at, &value));
+  EXPECT_LT(value, -9.2e18);
+}

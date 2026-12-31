@@ -978,6 +978,30 @@ TEST(IntervalGrammar, AnEndBeforeItsStartIsRefusedWithItsOwnDiagnostic) {
       "2026-01-01T00:00:00Z/2026-01-01T00:00:00Z").interval));
 }
 
+TEST(IntervalGrammar, ADurationTooLargeToCountBackwardsIsOutOfRange) {
+  GCHRON_Result result = GCHRON_OK;
+  GCHRON_Error err{};
+  ParseInterval("PT-9223372036854775807.5S/2020-01-01T00:00:00Z", &result,
+      &err);
+  EXPECT_EQ(GCHRON_ERR_RANGE, result);
+  EXPECT_EQ(GCHRON_ERR_RANGE, err.code);
+}
+
+TEST(IntervalGrammar, AnErrorIsPlacedInTheWholeTextAndReplacesTheLastOne) {
+  GCHRON_Result result = GCHRON_OK;
+  GCHRON_Error err{};
+  err.offset = 999;
+  ParseInterval("2026-01-01T00:00:00Z/2026-13-01T00:00:00Z", &result, &err);
+  EXPECT_NE(GCHRON_OK, result);
+  EXPECT_GE(err.offset, 21u);
+  EXPECT_LT(err.offset, 41u);
+
+  const std::string long_count = "R" + std::string(5000, '0') + "/P1D/x";
+  ParseInterval(long_count.c_str(), &result, &err);
+  EXPECT_EQ(GCHRON_ERR_LIMIT, result);
+  EXPECT_EQ(GCHRON_DIAG_INPUT_TOO_LONG, err.diag);
+}
+
 TEST(IntervalGrammar, EveryDiagnosticItRaisesHasAString) {
   for (GCHRON_Diag d : {GCHRON_DIAG_INTERVAL_SEPARATOR,
        GCHRON_DIAG_INTERVAL_REPEAT_COUNT,

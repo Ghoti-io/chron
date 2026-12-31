@@ -487,6 +487,15 @@ static size_t interval_slash(const char * text, size_t from, size_t len) {
   return at;
 }
 
+/** Turn a half's error position into one in the whole interval. */
+static GCHRON_Result half_failed(GCHRON_Error * err, GCHRON_Result result,
+    size_t start) {
+  if (err != NULL) {
+    err->offset += start;
+  }
+  return result;
+}
+
 /**
  * Move an offset date-time by a duration, keeping the offset it was written
  * with.
@@ -505,22 +514,9 @@ static GCHRON_Result interval_shift(const GCHRON_OffsetDateTime * from,
   GCHRON_Result result;
 
   if (backwards) {
-    applied.years = -applied.years;
-    applied.months = -applied.months;
-    applied.weeks = -applied.weeks;
-    applied.days = -applied.days;
-    applied.hours = -applied.hours;
-    applied.minutes = -applied.minutes;
-    applied.seconds = -applied.seconds;
-    /*
-     * The nanoseconds carry the same sign as the seconds in a valid
-     * duration, and negating a field-by-field copy has to negate them with
-     * it - otherwise "minus one and a half seconds" becomes "minus one plus
-     * half".
-     */
-    if (applied.nsec != 0) {
-      applied.seconds -= 1;
-      applied.nsec = (int32_t)(GCHRON_NANOS_PER_SECOND - applied.nsec);
+    result = gchron_duration_negate(d, &applied);
+    if (result != GCHRON_OK) {
+      return result;
     }
   }
   result = gchron_datetime_add(&moved.civil, &applied, NULL,
@@ -544,10 +540,26 @@ GCHRON_Result gchron_parse_iso8601_interval(const char * text, size_t len,
   size_t cut;
   bool left_is_duration;
 
+  gchron_error_clear(err);
+  gchron_parse_info_clear(info);
   if (text == NULL || out == NULL) {
-    return GCHRON_ERR_INVALID;
+    return gchron_fail(err, GCHRON_ERR_INVALID, GCHRON_DIAG_NONE, 0, 0);
   }
   memset(&spec, 0, sizeof spec);
+  /* The halves are held to the limit where they are parsed, and the repeat
+   * count is not one of them. */
+  {
+    GCHRON_Limits defaults;
+    const GCHRON_Limits * limits = opts != NULL ? opts->limits : NULL;
+    if (limits == NULL) {
+      gchron_limits_default(&defaults);
+      limits = &defaults;
+    }
+    if (limits->max_parse_length != 0 && len > limits->max_parse_length) {
+      return gchron_fail(err, GCHRON_ERR_LIMIT, GCHRON_DIAG_INPUT_TOO_LONG,
+          limits->max_parse_length, 0);
+    }
+  }
 
   /*
    * The repeating prefix. `R` with no digits is unbounded, which ISO 8601
@@ -594,20 +606,20 @@ GCHRON_Result gchron_parse_iso8601_interval(const char * text, size_t len,
     result = gchron_parse_iso8601_duration(text + at, cut - at, opts,
         &spec.duration, NULL, err);
     if (result != GCHRON_OK) {
-      return result;
+      return half_failed(err, result, at);
     }
     result = gchron_parse_rfc3339_date_time(text + cut + 1,
         len - cut - 1, opts, &right_time, info, err);
     if (result != GCHRON_OK) {
-      return result;
+      return half_failed(err, result, cut + 1);
     }
     result = gchron_offset_to_instant(&right_time, &end);
     if (result != GCHRON_OK) {
-      return result;
+      return gchron_fail(err, result, GCHRON_DIAG_NONE, 0, len);
     }
     result = interval_shift(&right_time, &spec.duration, true, &start);
     if (result != GCHRON_OK) {
-      return result;
+      return gchron_fail(err, result, GCHRON_DIAG_NONE, 0, len);
     }
     spec.form = GCHRON_INTERVAL_DURATION_END;
     spec.start_offset_sec = right_time.offset_sec;
@@ -617,11 +629,11 @@ GCHRON_Result gchron_parse_iso8601_interval(const char * text, size_t len,
     result = gchron_parse_rfc3339_date_time(text + at, cut - at, opts,
         &left_time, info, err);
     if (result != GCHRON_OK) {
-      return result;
+      return half_failed(err, result, at);
     }
     result = gchron_offset_to_instant(&left_time, &start);
     if (result != GCHRON_OK) {
-      return result;
+      return gchron_fail(err, result, GCHRON_DIAG_NONE, 0, len);
     }
     spec.start_offset_sec = left_time.offset_sec;
 
@@ -630,11 +642,11 @@ GCHRON_Result gchron_parse_iso8601_interval(const char * text, size_t len,
       result = gchron_parse_iso8601_duration(text + cut + 1, len - cut - 1,
           opts, &spec.duration, NULL, err);
       if (result != GCHRON_OK) {
-        return result;
+        return half_failed(err, result, cut + 1);
       }
       result = interval_shift(&left_time, &spec.duration, false, &end);
       if (result != GCHRON_OK) {
-        return result;
+        return gchron_fail(err, result, GCHRON_DIAG_NONE, 0, len);
       }
       spec.form = GCHRON_INTERVAL_START_DURATION;
       spec.end_offset_sec = left_time.offset_sec;
@@ -644,11 +656,11 @@ GCHRON_Result gchron_parse_iso8601_interval(const char * text, size_t len,
       result = gchron_parse_rfc3339_date_time(text + cut + 1, len - cut - 1,
           opts, &right_time, NULL, err);
       if (result != GCHRON_OK) {
-        return result;
+        return half_failed(err, result, cut + 1);
       }
       result = gchron_offset_to_instant(&right_time, &end);
       if (result != GCHRON_OK) {
-        return result;
+        return gchron_fail(err, result, GCHRON_DIAG_NONE, 0, len);
       }
       spec.form = GCHRON_INTERVAL_START_END;
       spec.end_offset_sec = right_time.offset_sec;

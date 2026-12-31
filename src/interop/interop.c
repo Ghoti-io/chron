@@ -743,7 +743,8 @@ GCHRON_Result gchron_interop_to_cocoa(const GCHRON_Instant * i, double * out) {
   }
   /* Lossy in the same way every `double` of seconds is; see
    * gchron_instant_as_double(), which says by how much. */
-  *out = (double)(i->sec - COCOA_EPOCH_SECONDS) + (double)i->nsec / 1e9;
+  /* Subtracted as doubles: an instant near INT64_MIN has no int64 answer. */
+  *out = (double)i->sec - (double)COCOA_EPOCH_SECONDS + (double)i->nsec / 1e9;
   return GCHRON_OK;
 }
 
