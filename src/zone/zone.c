@@ -359,10 +359,10 @@ GCHRON_Result gchron_zone_offsets_for_civil(const GCHRON_Zone * zone,
    * anywhere near that much.
    */
   {
-    int32_t probes[2];
+    int32_t offsets[5];
+    int tries = 0;
     GCHRON_ZoneInfo before_info;
     GCHRON_ZoneInfo after_info;
-    int32_t met;
     int i;
 
     for (;;) {
@@ -376,20 +376,46 @@ GCHRON_Result gchron_zone_offsets_for_civil(const GCHRON_Zone * zone,
       }
       reach = 2 * GCHRON_SECONDS_PER_DAY;
     }
-    probes[0] = before_info.offset_sec;
-    met = probes[0];
-    probe_before = probes[0];
-    probes[1] = after_info.offset_sec;
+    probe_before = before_info.offset_sec;
+    offsets[tries++] = probe_before;
+    offsets[tries++] = after_info.offset_sec;
 
-    for (i = 0; i < 2; ++i) {
+    /*
+     * The two can miss a span that lies wholly between them, which a POSIX
+     * rule can spell an hour long. So also try the offset the first of them
+     * runs into, and both of a rule's.
+     */
+    {
+      GCHRON_Instant candidate;
+      GCHRON_ZoneInfo actual;
+
+      candidate.nsec = 0;
+      if (!gchron_sub_i64(local, probe_before, &candidate.sec)
+          || gchron_zone_offset_at(zone, candidate, &actual) != GCHRON_OK) {
+        return GCHRON_ERR_RANGE;
+      }
+      offsets[tries++] = actual.offset_sec;
+    }
+    if (zone->has_rule && zone->rule.has_dst) {
+      offsets[tries++] = zone->rule.std_offset;
+      offsets[tries++] = zone->rule.dst_offset;
+    }
+
+    for (i = 0; i < tries; ++i) {
       GCHRON_Instant candidate;
       GCHRON_ZoneInfo actual;
       int64_t sec;
+      int earlier;
 
-      if (i == 1 && probes[1] == probes[0]) {
-        break;
+      for (earlier = 0; earlier < i; ++earlier) {
+        if (offsets[earlier] == offsets[i]) {
+          break;
+        }
       }
-      if (!gchron_sub_i64(local, probes[i], &sec)) {
+      if (earlier < i) {
+        continue;
+      }
+      if (!gchron_sub_i64(local, offsets[i], &sec)) {
         return GCHRON_ERR_RANGE;
       }
       candidate.sec = sec;
@@ -398,38 +424,29 @@ GCHRON_Result gchron_zone_offsets_for_civil(const GCHRON_Zone * zone,
         return GCHRON_ERR_RANGE;
       }
       /*
-       * The probe is only a candidate if the zone agrees: `local - offset`
-       * has to be an instant at which the zone really was on `offset`. A
-       * reading in a gap satisfies neither probe, which is how a gap is
-       * detected rather than guessed at.
+       * A candidate only if the zone agrees: `local - offset` has to be an
+       * instant at which the zone really was on `offset`. A reading in a gap
+       * satisfies none, which is how a gap is detected rather than guessed
+       * at.
        */
-      if (actual.offset_sec == probes[i]) {
+      if (actual.offset_sec != offsets[i]) {
+        continue;
+      }
+      if (count < 2) {
         candidates[count] = actual;
         instants[count] = sec;
         count += 1;
       }
-      else if (i == 0) {
-        met = actual.offset_sec;
-      }
-    }
-
-    /*
-     * Neither probe fits, yet the zone may be on a third offset for a span
-     * that lies wholly between them. A POSIX rule can spell one an hour long.
-     */
-    if (count == 0 && met != probes[0] && met != probes[1]) {
-      GCHRON_Instant candidate;
-      GCHRON_ZoneInfo actual;
-
-      candidate.nsec = 0;
-      if (!gchron_sub_i64(local, met, &candidate.sec)
-          || gchron_zone_offset_at(zone, candidate, &actual) != GCHRON_OK) {
-        return GCHRON_ERR_RANGE;
-      }
-      if (actual.offset_sec == met) {
-        candidates[0] = actual;
-        instants[0] = candidate.sec;
-        count = 1;
+      else {
+        /* Three readings of one clock: keep the first and the last. */
+        const int low = instants[0] < instants[1] ? 0 : 1;
+        const int slot = sec < instants[low]
+            ? low
+            : (sec > instants[1 - low] ? 1 - low : -1);
+        if (slot >= 0) {
+          candidates[slot] = actual;
+          instants[slot] = sec;
+        }
       }
     }
   }

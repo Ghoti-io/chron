@@ -1295,3 +1295,31 @@ TEST(PosixGap, AYearRoundsOverASkippedNewYear) {
   EXPECT_EQ(7200, got.instant.sec);
   gchron_zonedb_destroy(db);
 }
+
+// `EST0EDT,0,0/0` is on daylight time for all but two hours at each new year,
+// so a probe a day away can see only one of the offsets a reading has.
+TEST(PosixGap, AReadingsOwnOffsetIsAmongItsCandidates) {
+  GCHRON_ZoneDb * db = nullptr;
+  ASSERT_EQ(GCHRON_OK, gchron_zonedb_embedded(nullptr, nullptr, &db));
+  const GCHRON_Zone * z = nullptr;
+  ASSERT_EQ(GCHRON_OK, gchron_zonedb_posix(db, "EST0EDT,0,0/0", &z));
+  for (int64_t at = -3 * 86400; at <= 3 * 86400; at += 900) {
+    const GCHRON_Instant instant = {at, 0};
+    GCHRON_ZonedDateTime in{};
+    ASSERT_EQ(GCHRON_OK, gchron_zoned_from_instant(instant, z, &in));
+    GCHRON_DateTime civil{};
+    ASSERT_EQ(GCHRON_OK, gchron_zoned_to_civil(&in, &civil));
+    GCHRON_CivilOffsets options{};
+    ASSERT_EQ(GCHRON_OK,
+        gchron_zone_offsets_for_civil(z, civil, &options));
+    bool found = false;
+    for (int i = 0; i < options.count; ++i) {
+      found = found || options.instants[i].sec == at;
+    }
+    EXPECT_TRUE(found) << at;
+    GCHRON_ZonedDateTime got{};
+    EXPECT_EQ(GCHRON_OK, gchron_zoned_round(&in, GCHRON_UNIT_NANOSECOND, 1,
+        GCHRON_ROUND_REJECT, GCHRON_RESOLVE_REJECT, &got)) << at;
+  }
+  gchron_zonedb_destroy(db);
+}
