@@ -129,6 +129,100 @@ GCHRON_Result gchron_zone_offset_at(const GCHRON_Zone * zone,
   return GCHRON_OK;
 }
 
+/**
+ * Whether an offset is long enough that a probe one day from a reading may not
+ * clear it. No zone in the database comes near; a POSIX TZ string can.
+ */
+static bool near_a_day(int32_t offset_sec) {
+  return offset_sec > 20 * 3600 || offset_sec < -20 * 3600;
+}
+
+/** The offsets in force @p reach seconds either side of a reading. */
+static bool probe_offsets(const GCHRON_Zone * zone, int64_t local,
+    int64_t reach, GCHRON_ZoneInfo * before, GCHRON_ZoneInfo * after) {
+  GCHRON_Instant probe;
+
+  probe.nsec = 0;
+  probe.sec = local - reach;
+  if (gchron_zone_offset_at(zone, probe, before) != GCHRON_OK) {
+    return false;
+  }
+  probe.sec = local + reach;
+  return gchron_zone_offset_at(zone, probe, after) == GCHRON_OK;
+}
+
+/** Record a change of offset, if it is the one that skips or repeats @p local. */
+static bool take_change(int64_t local, int count, GCHRON_Instant at,
+    int32_t before, int32_t after, GCHRON_CivilOffsets * out) {
+  const int32_t low = before < after ? before : after;
+  const int32_t high = before < after ? after : before;
+
+  if (local < at.sec + low || local >= at.sec + high) {
+    return false;
+  }
+  out->transition = at;
+  if (count == 0) {
+    out->gap_seconds = high - low;
+  }
+  return true;
+}
+
+/**
+ * Find the change of offset behind a gap or an overlap.
+ *
+ * The listed transitions come first. A POSIX rule whose changes cross a new
+ * year also changes offset at instants it does not list, so failing that the
+ * change is looked for in the offsets themselves.
+ */
+static void find_change(const GCHRON_Zone * zone, int64_t local,
+    int64_t reach, int count, GCHRON_CivilOffsets * out) {
+  GCHRON_Instant at;
+  GCHRON_Transition next;
+  GCHRON_ZoneInfo first;
+  GCHRON_ZoneInfo info;
+  int64_t low;
+  int64_t high;
+  int i;
+
+  at.sec = local - 2 * reach;
+  at.nsec = 0;
+  for (i = 0; i < 8; ++i) {
+    if (gchron_zone_next_transition(zone, at, &next) != GCHRON_OK
+        || next.at.sec > local + 2 * reach) {
+      break;
+    }
+    if (take_change(local, count, next.at, next.before.offset_sec,
+            next.after.offset_sec, out)) {
+      return;
+    }
+    at = next.at;
+  }
+
+  low = local - reach;
+  high = local + reach;
+  at.sec = low;
+  if (gchron_zone_offset_at(zone, at, &first) != GCHRON_OK) {
+    return;
+  }
+  while (high - low > 1) {
+    at.sec = low + (high - low) / 2;
+    if (gchron_zone_offset_at(zone, at, &info) != GCHRON_OK) {
+      return;
+    }
+    if (info.offset_sec == first.offset_sec) {
+      low = at.sec;
+    }
+    else {
+      high = at.sec;
+    }
+  }
+  at.sec = high;
+  if (gchron_zone_offset_at(zone, at, &info) == GCHRON_OK) {
+    (void)take_change(local, count, at, first.offset_sec, info.offset_sec,
+        out);
+  }
+}
+
 /** What was in force immediately before a table entry. */
 static void info_before_index(const GCHRON_Zone * zone, size_t index,
     GCHRON_ZoneInfo * out) {
@@ -228,8 +322,7 @@ GCHRON_Result gchron_zone_offsets_for_civil(const GCHRON_Zone * zone,
   int64_t instants[2];
   int count = 0;
   int index;
-  GCHRON_Transition surrounding;
-  bool have_transition = false;
+  int64_t reach = GCHRON_SECONDS_PER_DAY;
 
   if (zone == NULL || out == NULL) {
     return GCHRON_ERR_INVALID;
@@ -257,17 +350,18 @@ GCHRON_Result gchron_zone_offsets_for_civil(const GCHRON_Zone * zone,
     int32_t probes[2];
     GCHRON_ZoneInfo before_info;
     GCHRON_ZoneInfo after_info;
-    GCHRON_Instant probe;
     int i;
 
-    probe.nsec = 0;
-    probe.sec = local - GCHRON_SECONDS_PER_DAY;
-    if (gchron_zone_offset_at(zone, probe, &before_info) != GCHRON_OK) {
-      return GCHRON_ERR_RANGE;
-    }
-    probe.sec = local + GCHRON_SECONDS_PER_DAY;
-    if (gchron_zone_offset_at(zone, probe, &after_info) != GCHRON_OK) {
-      return GCHRON_ERR_RANGE;
+    for (;;) {
+      if (!probe_offsets(zone, local, reach, &before_info, &after_info)) {
+        return GCHRON_ERR_RANGE;
+      }
+      if (reach > GCHRON_SECONDS_PER_DAY
+          || (!near_a_day(before_info.offset_sec)
+              && !near_a_day(after_info.offset_sec))) {
+        break;
+      }
+      reach = 2 * GCHRON_SECONDS_PER_DAY;
     }
     probes[0] = before_info.offset_sec;
     probes[1] = after_info.offset_sec;
@@ -325,20 +419,7 @@ GCHRON_Result gchron_zone_offsets_for_civil(const GCHRON_Zone * zone,
      * is what GCHRON_RESOLVE_COMPATIBLE pushes a reading forward by, and what
      * a calendar interface wants to say out loud.
      */
-    GCHRON_Instant around;
-    around.sec = local - GCHRON_SECONDS_PER_DAY;
-    around.nsec = 0;
-    if (gchron_zone_next_transition(zone, around, &surrounding) == GCHRON_OK) {
-      have_transition = true;
-    }
-    if (have_transition) {
-      out->transition = surrounding.at;
-      if (count == 0) {
-        int64_t shift = (int64_t)surrounding.after.offset_sec
-            - (int64_t)surrounding.before.offset_sec;
-        out->gap_seconds = (int32_t)(shift > 0 ? shift : -shift);
-      }
-    }
+    find_change(zone, local, reach, count, out);
   }
   return GCHRON_OK;
 }

@@ -22,6 +22,7 @@
 #include <cstring>
 
 #include <gtest/gtest.h>
+#include <cstdlib>
 
 #include <ghoti.io/chron/chron.h>
 
@@ -1240,4 +1241,39 @@ TEST_F(ZonedRound, RejectsNullAndInvalidInput) {
       GCHRON_RESOLVE_COMPATIBLE, &got));
   EXPECT_EQ(GCHRON_ERR_INVALID, gchron_zoned_round(&in, GCHRON_UNIT_MINUTE, 7,
       GCHRON_ROUND_FLOOR, GCHRON_RESOLVE_COMPATIBLE, &got));
+}
+
+// Rules no zone uses, which a TZ string can still spell: a change placed in the
+// year before the one it belongs to, and offsets of a day.
+TEST(PosixGap, ASkippedReadingResolvesNearItself) {
+  struct Case { const char * rule; int year, month, day, hour; };
+  const Case cases[] = {
+    {"AAA0BBB,M1.1.0/-167,M6.1.0", 2023, 1, 1, 0},
+    {"AAA0BBB,J1/-24,J180", 2023, 1, 1, 0},
+    {"AAA-24BBB,M3.2.0,M11.1.0", 2023, 3, 12, 2},
+  };
+  for (const Case & c : cases) {
+    GCHRON_ZoneDb * db = nullptr;
+    ASSERT_EQ(GCHRON_OK, gchron_zonedb_embedded(nullptr, nullptr, &db));
+    const GCHRON_Zone * z = nullptr;
+    ASSERT_EQ(GCHRON_OK, gchron_zonedb_posix(db, c.rule, &z)) << c.rule;
+    const GCHRON_DateTime civil =
+        gchrontest::datetime(c.year, c.month, c.day, c.hour, 0, 0);
+    GCHRON_Instant naive{};
+    ASSERT_EQ(GCHRON_OK, gchron_instant_from_utc(&civil, &naive));
+
+    GCHRON_CivilOffsets options{};
+    ASSERT_EQ(GCHRON_OK,
+        gchron_zone_offsets_for_civil(z, civil, &options));
+    ASSERT_EQ(0, options.count) << c.rule;
+    EXPECT_EQ(3600, options.gap_seconds) << c.rule;
+    EXPECT_LT(std::llabs(options.transition.sec - naive.sec), 2 * 86400)
+        << c.rule;
+
+    GCHRON_ZonedDateTime got{};
+    ASSERT_EQ(GCHRON_OK, gchron_zoned_from_civil(civil, z,
+        GCHRON_RESOLVE_COMPATIBLE, &got)) << c.rule;
+    EXPECT_LT(std::llabs(got.instant.sec - naive.sec), 2 * 86400) << c.rule;
+    gchron_zonedb_destroy(db);
+  }
 }
